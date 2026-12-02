@@ -55,9 +55,9 @@ MIN_PASSWORD_LENGTH = 8
 # ----------------------------------------------------
 # 1B2. RAZORPAY CONFIGURATION (self-serve Premium upgrade)
 # ----------------------------------------------------
-RAZORPAY_KEY_ID = os.environ.get("RAZORPAY_KEY_ID", "")
-RAZORPAY_KEY_SECRET = os.environ.get("RAZORPAY_KEY_SECRET", "")
-PREMIUM_UPGRADE_AMOUNT_INR = int(os.environ.get("PREMIUM_UPGRADE_AMOUNT_INR", "999"))
+RAZORPAY_KEY_ID = _get_secret_or_env("RAZORPAY_KEY_ID", "")
+RAZORPAY_KEY_SECRET = _get_secret_or_env("RAZORPAY_KEY_SECRET", "")
+PREMIUM_UPGRADE_AMOUNT_INR = int(_get_secret_or_env("PREMIUM_UPGRADE_AMOUNT_INR", "99"))
 
 def razorpay_configured() -> bool:
     return bool(RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET)
@@ -85,8 +85,8 @@ def _razorpay_request(method: str, path: str, payload: dict | None = None) -> di
 # ----------------------------------------------------
 # 1B. TURSO (REMOTE, PERSISTENT DATABASE) CONFIGURATION
 # ----------------------------------------------------
-TURSO_DATABASE_URL = os.environ.get("TURSO_DATABASE_URL", "")
-TURSO_AUTH_TOKEN = os.environ.get("TURSO_AUTH_TOKEN", "")
+TURSO_DATABASE_URL = _get_secret_or_env("TURSO_DATABASE_URL", "")
+TURSO_AUTH_TOKEN = _get_secret_or_env("TURSO_AUTH_TOKEN", "")
 USE_TURSO = bool(TURSO_DATABASE_URL and TURSO_AUTH_TOKEN)
 
 # ----------------------------------------------------
