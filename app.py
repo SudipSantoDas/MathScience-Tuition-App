@@ -1021,9 +1021,16 @@ def esc(value) -> str:
     if value is None:
         return ""
     return html.escape(str(value), quote=True)
-
-# ----------------------------------------------------
-# ----------------------------------------------------
+def whatsapp_fee_link(student: dict, institute_name: str) -> str:
+    import urllib.parse
+    name = student.get("name", "your ward")
+    fee = int(student.get("fee", 0) or 0)
+    grade = student.get("grade", "")
+    msg = (
+        f"Hello, gentle reminder from *{institute_name}* that the tuition fee of "
+        f"*₹{fee:,}* for *{name}* ({grade}) is currently pending. Please share once paid. Thank you!"
+    )
+    return "https://wa.me/?text=" + urllib.parse.quote(msg)
 # 6. MASTER HIGH-CONTRAST CSS STYLING
 # ----------------------------------------------------
 st.markdown(f"""
@@ -2138,14 +2145,19 @@ def show_teacher_dashboard():
 
             unpaid_students = [s for s in all_students if payment_statuses.get(s["id"], "Unpaid") == "Unpaid"]
             if unpaid_students:
-                st.markdown(f"""
-                <div style="background-color: rgba(239, 68, 68, 0.15); border: 1px solid #ef4444; border-radius: 10px; padding: 12px 16px;">
-                    <strong style="color: #ef4444; font-size: 15px;">⚠️ Pending Fee Reminders:</strong>
-                    <p style="color: #fecaca; font-size: 13px; margin: 4px 0 0 0;">
-                        {len(unpaid_students)} student(s) have unpaid balances totaling <strong>₹{total_due:,}</strong>.
-                    </p>
-                </div>
-                """, unsafe_allow_html=True)
+    sample_wa_url = whatsapp_fee_link(
+        unpaid_students[0],
+        st.session_state.get("institute_name") or "MathScience Academy",
+    )
+    st.markdown(f"""
+    <div style="background-color: rgba(239, 68, 68, 0.15); border: 1px solid #ef4444; border-radius: 10px; padding: 12px 16px;">
+        <strong style="color: #ef4444; font-size: 15px;">⚠️ Pending Fee Reminders:</strong>
+        <p style="color: #fecaca; font-size: 13px; margin: 4px 0 0 0;">
+            {len(unpaid_students)} student(s) have unpaid balances totaling <strong>₹{total_due:,}</strong>.
+        </p>
+        <a href="{esc(sample_wa_url)}" target="_blank" style="display:inline-block; margin-top:8px; color:#4ade80; font-weight:700; text-decoration:none;">📲 Open WhatsApp Fee Reminder Template →</a>
+    </div>
+    """, unsafe_allow_html=True)
             else:
                 st.success("🎉 All students have paid their dues for this cycle!")
         else:
