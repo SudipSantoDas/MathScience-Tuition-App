@@ -1846,14 +1846,7 @@ def show_login():
                 else:
                     st.warning("Please fill in all fields.")
 # ----------------------------------------------------
-if not st.session_state.get("logged_in", False):
-    if st.session_state.get("show_auth_portal", False):
-        if st.button("← Back to Home", key="back_to_landing_btn"):
-            st.session_state.show_auth_portal = False
-            st.rerun()
-        show_login()
-    else:
-        show_landing_page()
+
 # ----------------------------------------------------
 # 9. VIEW: TEACHER DASHBOARD
 # ----------------------------------------------------
@@ -2707,7 +2700,13 @@ def show_super_admin_dashboard():
 # 13. CORE APP ROUTER & SIDEBAR CONTROLLER
 # ----------------------------------------------------
 if not st.session_state.get("logged_in", False):
-    show_login()
+    if st.session_state.get("show_auth_portal", False):
+        if st.button("← Back to Home", key="back_to_landing_btn"):
+            st.session_state.show_auth_portal = False
+            st.rerun()
+        show_login()
+    else:
+        show_landing_page()
 else:
     logged_role = st.session_state.get("logged_in_role", "Teacher")
     is_super = bool(st.session_state.get("is_super_admin"))
