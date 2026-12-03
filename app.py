@@ -1696,7 +1696,7 @@ def show_landing_page():
                 st.rerun()
         with b3:
             if st.button("🎮 Try Live Demo", use_container_width=True, key="hero_cta_demo"):
-                conn = get_conn()
+                conn = get_connection()
                 demo_inst_id = seed_demo_institute(conn)
                 st.session_state.demo_mode = True
                 st.session_state.institute_id = demo_inst_id
