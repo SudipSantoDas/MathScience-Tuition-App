@@ -688,8 +688,8 @@ def seed_demo_institute(conn) -> int:
         return int(row["id"] if isinstance(row, dict) else row[0])
 
     cur = conn.execute(
-        "INSERT INTO institutes (name, plan, student_limit) VALUES (?, ?, ?)",
-        (demo_name, "free", 15),
+        "INSERT INTO institutes (name, plan, student_limit, created_at) VALUES (?, ?, ?, ?)",
+        (demo_name, "Free", FREE_STUDENT_LIMIT, datetime.date.today().strftime("%Y-%m-%d")),
     )
     conn.commit()
     inst_id = int(cur.lastrowid)
