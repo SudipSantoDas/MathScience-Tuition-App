@@ -1258,22 +1258,20 @@ st.markdown(f"""
         width: 100% !important;
     }}
     button[kind="secondary"] {{
-        background: linear-gradient(135deg, #f43f5e 0%, #e11d48 45%, #7c3aed 100%) !important;
+        background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%) !important;
         color: #ffffff !important;
-        border: 1px solid rgba(251, 113, 133, 0.85) !important;
+        border: 1px solid rgba(125, 211, 252, 0.5) !important;
         border-radius: 12px !important;
         font-weight: 700 !important;
         letter-spacing: 0.3px !important;
-        box-shadow:
-            0 0 18px rgba(244, 63, 94, 0.48),
-            0 0 32px rgba(124, 58, 237, 0.28),
-            inset 0 1px 0 rgba(255, 255, 255, 0.35) !important;
-        transition: transform 0.18s ease, box-shadow 0.18s ease, filter 0.18s ease !important;
+        box-shadow: 0 0 14px rgba(2, 132, 199, 0.3) !important;
+        transition: transform 0.16s ease, box-shadow 0.16s ease, filter 0.16s ease !important;
     }}
     button[kind="secondary"]:hover {{
         transform: translateY(-1px) !important;
-        filter: brightness(1.1) !important;
-        box-shadow:
+        filter: brightness(1.08) !important;
+        box-shadow: 0 0 20px rgba(56, 189, 248, 0.45) !important;
+    }}
             0 0 24px rgba(244, 63, 94, 0.75),
             0 0 42px rgba(124, 58, 237, 0.45),
             inset 0 1px 0 rgba(255, 255, 255, 0.45) !important;
