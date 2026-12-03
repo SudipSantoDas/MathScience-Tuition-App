@@ -1646,8 +1646,7 @@ def render_csv_import_widget(institute_id: int, key_prefix: str):
             log_audit_event(conn, st.session_state.get("user_email", ""), "bulk_import", f"Imported {inserted} students via CSV", institute_id)
         st.success(f"Imported {inserted} student(s) successfully!")
         st.rerun()
-def logo_img_tag(size: int = 42) -> str:
-    return f'<img src="https://mathscience.in/favicon.ico" width="{size}" height="{size}" style="border-radius: 8px; object-fit: contain;" alt="Logo" />'
+
 def show_landing_page():
     # Top Nav Bar
     nav_col1, nav_col2 = st.columns([4, 1])
