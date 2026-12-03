@@ -733,7 +733,7 @@ def seed_demo_institute(conn) -> int:
     
     def get_or_create_premium_payment_link(conn, institute_id: int, institute_name: str, admin_email: str, force_new: bool = False) -> dict:
         if not force_new:
-        existing = conn.execute(
+            existing = conn.execute(
             "SELECT * FROM premium_payment_links WHERE institute_id=? AND status='created' ORDER BY created_at DESC LIMIT 1",
             (institute_id,),
         ).fetchone()
