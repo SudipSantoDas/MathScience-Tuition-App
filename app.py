@@ -1699,8 +1699,12 @@ def show_landing_page():
                 conn = get_connection()
                 demo_inst_id = seed_demo_institute(conn)
                 st.session_state.demo_mode = True
+                st.session_state.logged_in = True
                 st.session_state.institute_id = demo_inst_id
+                st.session_state.logged_in_role = "Admin"
                 st.session_state.user_role = "Admin"
+                st.session_state.active_view = "Admin"
+                st.session_state.is_super_admin = False
                 st.session_state.user_email = "demo@mathscience.in"
                 st.session_state.show_auth_portal = False
                 st.rerun()
