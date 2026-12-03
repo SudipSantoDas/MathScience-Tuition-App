@@ -1685,7 +1685,7 @@ def show_landing_page():
 
     cta1, cta2, cta3 = st.columns([1, 2, 1])
     with cta2:
-        b1, b2 = st.columns(2)
+        b1, b2, b3 = st.columns(3)
         with b1:
             if st.button("🚀 Start Free (15 Students)", use_container_width=True, key="hero_cta_signup"):
                 st.session_state.show_auth_portal = True
@@ -1694,7 +1694,16 @@ def show_landing_page():
             if st.button("🔑 Existing User Login", use_container_width=True, key="hero_cta_login"):
                 st.session_state.show_auth_portal = True
                 st.rerun()
-
+        with b3:
+            if st.button("🎮 Try Live Demo", use_container_width=True, key="hero_cta_demo"):
+                conn = get_conn()
+                demo_inst_id = seed_demo_institute(conn)
+                st.session_state.demo_mode = True
+                st.session_state.institute_id = demo_inst_id
+                st.session_state.user_role = "Admin"
+                st.session_state.user_email = "demo@mathscience.in"
+                st.session_state.show_auth_portal = False
+                st.rerun()
     st.write("---")
 
     # Three Role Pillars
