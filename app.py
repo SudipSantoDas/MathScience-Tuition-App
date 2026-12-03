@@ -733,18 +733,18 @@ def seed_demo_institute(conn) -> int:
     
     def get_or_create_premium_payment_link(conn, institute_id: int, institute_name: str, admin_email: str, force_new: bool = False) -> dict:
         if not force_new:
-        existing = conn.execute(
-            "SELECT * FROM premium_payment_links WHERE institute_id=? AND status='created' ORDER BY created_at DESC LIMIT 1",
-            (institute_id,),
-        ).fetchone()
-        if existing:
-            return dict(existing)
-    else:
-        conn.execute(
-            "UPDATE premium_payment_links SET status='superseded' WHERE institute_id=? AND status='created'",
-            (institute_id,),
-        )
-        conn.commit()
+            existing = conn.execute(
+              "SELECT * FROM premium_payment_links WHERE institute_id=? AND status='created' ORDER BY created_at DESC LIMIT 1",
+              (institute_id,),
+            ).fetchone()
+            if existing:
+                return dict(existing)
+        else:
+            conn.execute(
+                "UPDATE premium_payment_links SET status='superseded' WHERE institute_id=? AND status='created'",
+                (institute_id,),
+            )
+            conn.commit()
 
     payload = {
         "amount": PREMIUM_UPGRADE_AMOUNT_INR * 100,
