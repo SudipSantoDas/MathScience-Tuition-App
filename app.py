@@ -674,7 +674,64 @@ def set_institute_plan(conn, institute_id: int, plan: str, student_limit: int, a
     conn.commit()
     log_audit_event(conn, actor_email, "plan_change", f"Set plan to {plan} (limit {student_limit})", institute_id)
 
-def get_or_create_premium_payment_link(conn, institute_id: int, institute_name: str, admin_email: str, force_new: bool = False) -> dict:
+def seed_demo_institute(conn) -> int:
+    demo_name = "MathScience Demo Academy"
+    row = conn.execute(
+        "SELECT id FROM institutes WHERE name = ? LIMIT 1",
+        (demo_name,),
+    ).fetchone()
+    if row:
+        return int(row["id"] if isinstance(row, dict) else row[0])
+
+    cur = conn.execute(
+        "INSERT INTO institutes (name, plan, student_limit) VALUES (?, ?, ?)",
+        (demo_name, "free", 15),
+    )
+    conn.commit()
+    inst_id = int(cur.lastrowid)
+
+    sample_students = [
+        ("DEMO-S01", "Aarav Sharma", "Class 9", "Science & Maths", 800, "parent.aarav@example.com", "Paid"),
+        ("DEMO-S02", "Ananya Das", "Class 9", "Science", 700, "parent.ananya@example.com", "Unpaid"),
+        ("DEMO-S03", "Rohan Borah", "Class 10", "Mathematics", 900, "parent.rohan@example.com", "Unpaid"),
+        ("DEMO-S04", "Priya Kalita", "Class 10", "Science & Maths", 850, "parent.priya@example.com", "Paid"),
+    ]
+    today_str = datetime.date.today().isoformat()
+
+    for sid, name, grade, subject, fee, p_email, pay_st in sample_students:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO students (id, name, grade, subject, fee, parent_email, institute_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (sid, name, grade, subject, fee, p_email, inst_id),
+        )
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO payment_status (student_id, status, institute_id)
+            VALUES (?, ?, ?)
+            """,
+            (sid, pay_st, inst_id),
+        )
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO attendance (date, student_id, status, class_name, institute_id)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (today_str, sid, "Present" if pay_st == "Paid" else "Absent", grade, inst_id),
+        )
+
+    conn.execute(
+        """
+        INSERT OR IGNORE INTO classrooms (title, subject, section, fee, institute_id)
+        VALUES (?, ?, ?, ?, ?)
+        """,
+        ("Class 9 Foundation Batch", "Science & Maths", "Morning", 800, inst_id),
+    )
+    conn.commit()
+    return inst_id
+    
+    def get_or_create_premium_payment_link(conn, institute_id: int, institute_name: str, admin_email: str, force_new: bool = False) -> dict:
     if not force_new:
         existing = conn.execute(
             "SELECT * FROM premium_payment_links WHERE institute_id=? AND status='created' ORDER BY created_at DESC LIMIT 1",
