@@ -140,10 +140,10 @@ class _CompatCursor:
 class _TursoConnWrapper:
     def __init__(self, raw_conn):
         self._raw = raw_conn
-def _prep_sql(self, sql: str) -> str:
-        if "sqlite3" not in type(self._raw).__module__:
-            return sql.replace("?", "%s")
-        return sql
+    def _prep_sql(self, sql: str) -> str:
+            if "sqlite3" not in type(self._raw).__module__:
+                return sql.replace("?", "%s")
+            return sql
 
     def execute(self, sql, params=()):
         cur = self._raw.execute(self._prep_sql(sql), params)
@@ -153,13 +153,6 @@ def _prep_sql(self, sql: str) -> str:
         prepared = self._prep_sql(sql)
         for params in seq_of_params:
             self._raw.execute(prepared, params)
-    def execute(self, sql, params=()):
-        cur = self._raw.execute(sql, params)
-        return _CompatCursor(cur)
-
-    def executemany(self, sql, seq_of_params):
-        for params in seq_of_params:
-            self._raw.execute(sql, params)
 
     def executescript(self, script: str):
         for statement in script.split(";"):
