@@ -1257,20 +1257,57 @@ st.markdown(f"""
         transition: transform 0.16s ease, box-shadow 0.16s ease, filter 0.16s ease !important;
         width: 100% !important;
     }}
-    button[kind="secondary"] {{
-        background: linear-gradient(135deg, #0284c7 0%, #0369a1 100%) !important;
+    /* Primary CTA Buttons */
+    button[kind="primary"] {{
+        background: linear-gradient(135deg, #0ea5e9 0%, #2563eb 100%) !important;
         color: #ffffff !important;
-        border: 1px solid rgba(125, 211, 252, 0.5) !important;
-        border-radius: 12px !important;
-        font-weight: 700 !important;
-        letter-spacing: 0.3px !important;
-        box-shadow: 0 0 14px rgba(2, 132, 199, 0.3) !important;
-        transition: transform 0.16s ease, box-shadow 0.16s ease, filter 0.16s ease !important;
+        border: 1px solid rgba(255, 255, 255, 0.18) !important;
+        border-radius: 10px !important;
+        font-weight: 600 !important;
+        font-size: 0.95rem !important;
+        letter-spacing: 0.01em !important;
+        padding: 0.6rem 1.2rem !important;
+        box-shadow: 0 4px 14px rgba(37, 99, 235, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.2) !important;
+        transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1) !important;
+    }}
+    button[kind="primary"]:hover {{
+        transform: translateY(-1px) !important;
+        filter: brightness(1.06) !important;
+        box-shadow: 0 8px 22px rgba(14, 165, 233, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25) !important;
+    }}
+
+    /* Secondary / Navigation Glass Buttons */
+    button[kind="secondary"] {{
+        background: rgba(15, 23, 42, 0.72) !important;
+        color: #f1f5f9 !important;
+        border: 1px solid rgba(148, 163, 184, 0.28) !important;
+        border-radius: 10px !important;
+        font-weight: 600 !important;
+        font-size: 0.92rem !important;
+        letter-spacing: 0.01em !important;
+        padding: 0.58rem 1.15rem !important;
+        backdrop-filter: blur(10px) !important;
+        box-shadow: 0 2px 8px rgba(2, 6, 23, 0.25) !important;
+        transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1) !important;
     }}
     button[kind="secondary"]:hover {{
+        background: rgba(30, 41, 59, 0.92) !important;
+        border-color: rgba(56, 189, 248, 0.6) !important;
+        color: #ffffff !important;
         transform: translateY(-1px) !important;
-        filter: brightness(1.08) !important;
-        box-shadow: 0 0 20px rgba(56, 189, 248, 0.45) !important;
+        box-shadow: 0 6px 16px rgba(2, 6, 23, 0.35) !important;
+    }}
+
+    /* Refined Inputs */
+    div[data-baseweb="input"] > div, div[data-baseweb="select"] > div {{
+        background-color: rgba(15, 23, 42, 0.8) !important;
+        border: 1px solid rgba(148, 163, 184, 0.25) !important;
+        border-radius: 10px !important;
+        transition: border-color 0.15s ease, box-shadow 0.15s ease !important;
+    }}
+    div[data-baseweb="input"] > div:focus-within {{
+        border-color: #38bdf8 !important;
+        box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.18) !important;
     }}
             0 0 24px rgba(244, 63, 94, 0.75),
             0 0 42px rgba(124, 58, 237, 0.45),
