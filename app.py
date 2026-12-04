@@ -1751,37 +1751,37 @@ def show_landing_page():
 
     st.write("")
 
-    # Hero Banner
+    # Hero Banner (Responsive for Mobile & Desktop)
     st.markdown(f"""
     <div style="background: radial-gradient(circle at 50% 0%, rgba(229, 9, 20, 0.18) 0%, rgba(24, 24, 24, 0.96) 62%), #181818;
                 border: 1px solid rgba(255, 255, 255, 0.1);
                 border-top: 2px solid #E50914;
                 border-radius: 14px;
-                padding: 38px 24px 30px 24px;
+                padding: clamp(22px, 4vw, 36px) clamp(16px, 3vw, 24px);
                 text-align: center;
-                margin: 10px 0 22px 0;
+                margin: 8px 0 12px 0;
                 box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);">
-        <span style="background: rgba(229, 9, 20, 0.16); color: #f87171; border: 1px solid rgba(229, 9, 20, 0.35); padding: 4px 14px; border-radius: 20px; font-size: 11.5px; font-weight: 700; letter-spacing: 0.05em;">
-            BUILT FOR TUITION CENTERS &amp; COACHING INSTITUTES
+        <span style="display: inline-block; background: rgba(229, 9, 20, 0.16); color: #f87171; border: 1px solid rgba(229, 9, 20, 0.35); padding: 4px 12px; border-radius: 20px; font-size: clamp(10px, 2.5vw, 11.5px); font-weight: 700; letter-spacing: 0.05em;">
+            COACHING &amp; TUITION OS
         </span>
-        <h1 style="font-size: 34px; margin: 16px 0 12px 0; color: #ffffff; line-height: 1.2; font-weight: 800; letter-spacing: -0.01em;">
-            Manage Students, Attendance &amp; Fees in One Place
+        <h1 style="font-size: clamp(22px, 5vw, 34px); margin: 14px auto 10px auto; max-width: 680px; color: #ffffff; line-height: 1.22; font-weight: 800; letter-spacing: -0.01em;">
+            Students, Attendance &amp; Fees in One Place
         </h1>
-        <p style="color: #d4d4d8; font-size: 15.5px; max-width: 630px; margin: 0 auto 24px auto; line-height: 1.6;">
-            Replace messy registers and WhatsApp follow-ups with dedicated portals for <strong style="color: #ffffff;">Admins</strong>, <strong style="color: #ffffff;">Teachers</strong>, and <strong style="color: #ffffff;">Parents</strong>.
+        <p style="color: #d4d4d8; font-size: clamp(13.5px, 3.5vw, 15.5px); max-width: 600px; margin: 0 auto 20px auto; line-height: 1.55;">
+            Dedicated portals for <strong style="color: #ffffff;">Admins</strong>, <strong style="color: #ffffff;">Teachers</strong>, and <strong style="color: #ffffff;">Parents</strong>—set up in under 60 seconds.
         </p>
-        <div style="display: flex; justify-content: center; gap: 28px; flex-wrap: wrap; padding-top: 16px; border-top: 1px solid rgba(255, 255, 255, 0.08); max-width: 580px; margin: 0 auto;">
-            <div>
-                <div style="font-size: 18px; font-weight: 800; color: #ffffff;">₹0 Free Tier</div>
-                <div style="font-size: 12px; color: #a1a1aa;">Up to 15 Students</div>
+        <div style="display: flex; justify-content: space-around; align-items: center; gap: 12px; padding-top: 14px; border-top: 1px solid rgba(255, 255, 255, 0.08); max-width: 560px; margin: 0 auto;">
+            <div style="min-width: 0;">
+                <div style="font-size: clamp(14px, 3.8vw, 18px); font-weight: 800; color: #ffffff; white-space: nowrap;">₹0 Free</div>
+                <div style="font-size: clamp(10.5px, 2.7vw, 12px); color: #a1a1aa;">Up to 15 Students</div>
             </div>
-            <div>
-                <div style="font-size: 18px; font-weight: 800; color: #ffffff;">60 Seconds</div>
-                <div style="font-size: 12px; color: #a1a1aa;">Instant Academy Setup</div>
+            <div style="min-width: 0;">
+                <div style="font-size: clamp(14px, 3.8vw, 18px); font-weight: 800; color: #ffffff; white-space: nowrap;">60 Secs</div>
+                <div style="font-size: clamp(10.5px, 2.7vw, 12px); color: #a1a1aa;">Quick Setup</div>
             </div>
-            <div>
-                <div style="font-size: 18px; font-weight: 800; color: #ffffff;">3 Live Portals</div>
-                <div style="font-size: 12px; color: #a1a1aa;">Admin • Teacher • Parent</div>
+            <div style="min-width: 0;">
+                <div style="font-size: clamp(14px, 3.8vw, 18px); font-weight: 800; color: #ffffff; white-space: nowrap;">3 Portals</div>
+                <div style="font-size: clamp(10.5px, 2.7vw, 12px); color: #a1a1aa;">Admin • Teacher • Parent</div>
             </div>
         </div>
     </div>
