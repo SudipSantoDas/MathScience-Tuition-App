@@ -1099,6 +1099,26 @@ st.markdown(f"""
     .stApp {{
         background: #141414 !important;
     }}
+    /* Scale section headings below hero so H1 stays the clear boss */
+    [data-testid="stMarkdownContainer"] h2,
+    [data-testid="stMarkdownContainer"] h3 {{
+        font-size: clamp(18px, 2.2vw, 22px) !important;
+        line-height: 1.3 !important;
+        margin-top: 1.2rem !important;
+        margin-bottom: 0.6rem !important;
+    }}
+
+    /* Normalize card titles inside lower sections */
+    [data-testid="stMarkdownContainer"] h4 {{
+        font-size: 16.5px !important;
+        line-height: 1.35 !important;
+    }}
+
+    /* Unify card spacing & prevent horizontal clipping on 3-column rows */
+    [data-testid="stHorizontalBlock"] {{
+        gap: 14px !important;
+        max-width: 100% !important;
+    }}
     p, span, label, .stMarkdown p, [data-testid="stMarkdownContainer"] p {{
         color: #f1f5f9 !important;
     }}
