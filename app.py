@@ -1097,8 +1097,7 @@ def whatsapp_fee_link(student: dict, institute_name: str) -> str:
 st.markdown(f"""
 <style>
     .stApp {{
-        background: linear-gradient(135deg, #0b1326 0%, #172554 52%, #090f1d 100%) !important;
-        background-attachment: fixed !important;
+        background: #141414 !important;
     }}
     p, span, label, .stMarkdown p, [data-testid="stMarkdownContainer"] p {{
         color: #f1f5f9 !important;
