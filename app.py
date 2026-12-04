@@ -1734,14 +1734,14 @@ def render_csv_import_widget(institute_id: int, key_prefix: str):
 
 def show_landing_page():
     # Top Nav Bar
-    nav_col1, nav_col2 = st.columns([4, 1])
+    nav_col1, nav_col2 = st.columns([5.2, 1.3])
     with nav_col1:
         st.markdown(f"""
         <div style="display: flex; align-items: center; gap: 12px;">
             {logo_img_tag(42)}
             <div>
                 <strong style="font-size: 18px; color: #ffffff;">MathScience Tuition Manager</strong><br>
-                <span style="font-size: 12px; color: #38bdf8;">All-in-One Coaching & Academy OS</span>
+                <span style="font-size: 12px; color: #b3b3b3;">All-in-One Coaching &amp; Academy OS</span>
             </div>
         </div>
         """, unsafe_allow_html=True)
@@ -1754,20 +1754,18 @@ def show_landing_page():
 
     # Hero Banner
     st.markdown(f"""
-    <div style="background: linear-gradient(135deg, rgba(15, 23, 42, 0.9) 0%, rgba(30, 58, 138, 0.65) 100%);
-                border: 1.5px solid #38bdf8; border-radius: 18px; padding: 32px 24px; text-align: center; margin: 10px 0 24px 0;">
-        <span style="background: rgba(56, 189, 248, 0.18); color: #38bdf8; padding: 4px 14px; border-radius: 20px; font-size: 12px; font-weight: 700;">
-            BUILT FOR TUITION CENTERS & COACHING INSTITUTES
+    <div style="background: #181818; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 12px; padding: 34px 24px; text-align: center; margin: 10px 0 24px 0; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);">
+        <span style="background: rgba(229, 9, 20, 0.16); color: #f87171; border: 1px solid rgba(229, 9, 20, 0.35); padding: 4px 14px; border-radius: 20px; font-size: 12px; font-weight: 700;">
+            BUILT FOR TUITION CENTERS &amp; COACHING INSTITUTES
         </span>
-        <h1 style="font-size: 32px; margin: 14px 0 10px 0; color: #ffffff; line-height: 1.2;">
-            Manage Students, Attendance & Fees in One Place
+        <h1 style="font-size: 32px; margin: 14px 0 10px 0; color: #ffffff; line-height: 1.2; font-weight: 800;">
+            Manage Students, Attendance &amp; Fees in One Place
         </h1>
-        <p style="color: #cbd5e1; font-size: 15px; max-width: 640px; margin: 0 auto 20px auto; line-height: 1.6;">
-            Replace messy registers and WhatsApp follow-ups with dedicated portals for <strong>Admins</strong>, <strong>Teachers</strong>, and <strong>Parents</strong>. Set up your academy in under 60 seconds.
+        <p style="color: #d4d4d8; font-size: 15px; max-width: 640px; margin: 0 auto 8px auto; line-height: 1.6;">
+            Replace messy registers and WhatsApp follow-ups with dedicated portals for <strong style="color: #ffffff;">Admins</strong>, <strong style="color: #ffffff;">Teachers</strong>, and <strong style="color: #ffffff;">Parents</strong>. Set up your academy in under 60 seconds.
         </p>
     </div>
     """, unsafe_allow_html=True)
-
     cta1, cta2, cta3 = st.columns([1, 2, 1])
     with cta2:
         b1, b2, b3 = st.columns(3)
