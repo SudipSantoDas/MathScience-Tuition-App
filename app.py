@@ -1109,6 +1109,14 @@ st.markdown(f"""
         overflow-x: hidden !important;
         overscroll-behavior-y: contain !important;
     }}
+    html, body, #root, .stApp,
+    [data-testid="stAppViewContainer"],
+    [data-testid="stAppViewBlockContainer"],
+    .main, .block-container, iframe {{
+        border: none !important;
+        outline: none !important;
+        box-shadow: none !important;
+    }}
 
     /* Scale section headings below hero so H1 stays the clear boss */
     [data-testid="stMarkdownContainer"] h2,
