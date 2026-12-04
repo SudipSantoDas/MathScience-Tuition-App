@@ -1296,7 +1296,29 @@ st.markdown(f"""
         transform: translateY(-2px) !important;
         box-shadow: 0 8px 22px rgba(56, 189, 248, 0.4) !important;
     }}
-
+/* Small Glowing Floating Corner Button (Bottom-Right) */
+    .st-key-gen_premium_link button {{
+        position: fixed !important;
+        right: 22px !important;
+        bottom: 22px !important;
+        z-index: 999 !important;
+        width: auto !important;
+        min-width: unset !important;
+        padding: 8px 14px !important;
+        font-size: 0.8rem !important;
+        font-weight: 700 !important;
+        border-radius: 999px !important;
+        background: linear-gradient(135deg, #0891b2 0%, #059669 100%) !important;
+        color: #f8fafc !important;
+        border: 1px solid rgba(110, 231, 183, 0.55) !important;
+        box-shadow: 0 0 16px rgba(16, 185, 129, 0.35), 0 4px 14px rgba(2, 6, 23, 0.55) !important;
+        transition: transform 0.16s ease, box-shadow 0.16s ease, filter 0.16s ease !important;
+    }}
+    .st-key-gen_premium_link button:hover {{
+        transform: translateY(-2px) scale(1.02) !important;
+        filter: brightness(1.08) !important;
+        box-shadow: 0 0 22px rgba(56, 189, 248, 0.55), 0 8px 20px rgba(2, 6, 23, 0.65) !important;
+    }}
     /* Color-Coded KPI Metric Cards */
     div[data-testid="stMetric"] {{
         background: linear-gradient(180deg, rgba(15, 23, 42, 0.92) 0%, rgba(15, 23, 42, 0.72) 100%) !important;
