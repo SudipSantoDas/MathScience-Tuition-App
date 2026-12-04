@@ -1257,44 +1257,43 @@ st.markdown(f"""
         transition: transform 0.16s ease, box-shadow 0.16s ease, filter 0.16s ease !important;
         width: 100% !important;
     }}
-    /* Primary CTA: Luminous Cyan-Emerald Gradient */
+    /* Netflix Primary Button: Signature Crimson (#E50914) */
     button[kind="primary"] {{
-        background: linear-gradient(135deg, #06b6d4 0%, #10b981 100%) !important;
-        color: #020617 !important;
-        border: 1px solid rgba(255, 255, 255, 0.35) !important;
-        border-radius: 12px !important;
-        font-weight: 800 !important;
-        font-size: 0.96rem !important;
+        background: #E50914 !important;
+        color: #FFFFFF !important;
+        border: none !important;
+        border-radius: 6px !important;
+        font-weight: 700 !important;
+        font-size: 0.95rem !important;
         letter-spacing: 0.02em !important;
-        padding: 0.65rem 1.25rem !important;
-        box-shadow: 0 6px 20px rgba(6, 182, 212, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.45) !important;
-        transition: all 0.18s ease !important;
+        padding: 0.62rem 1.35rem !important;
+        box-shadow: 0 4px 16px rgba(229, 9, 20, 0.35) !important;
+        transition: background 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease !important;
     }}
     button[kind="primary"]:hover {{
-        transform: translateY(-2px) !important;
-        filter: brightness(1.08) !important;
-        box-shadow: 0 10px 26px rgba(16, 185, 129, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.55) !important;
+        background: #F40612 !important;
+        transform: translateY(-1px) !important;
+        box-shadow: 0 8px 24px rgba(229, 9, 20, 0.5) !important;
     }}
 
-    /* Secondary Navigation Buttons: Rich Indigo-Blue Glass */
+    /* Netflix Secondary Button: Translucent Slate-Gray Glass */
     button[kind="secondary"] {{
-        background: linear-gradient(135deg, rgba(30, 58, 138, 0.65) 0%, rgba(49, 46, 129, 0.65) 100%) !important;
-        color: #e0f2fe !important;
-        border: 1px solid rgba(96, 165, 250, 0.45) !important;
-        border-radius: 12px !important;
-        font-weight: 700 !important;
-        font-size: 0.93rem !important;
-        padding: 0.62rem 1.15rem !important;
-        backdrop-filter: blur(12px) !important;
-        box-shadow: 0 4px 14px rgba(30, 58, 138, 0.35), inset 0 1px 0 rgba(147, 197, 253, 0.2) !important;
-        transition: all 0.18s ease !important;
+        background: rgba(109, 109, 110, 0.38) !important;
+        color: #FFFFFF !important;
+        border: 1px solid rgba(255, 255, 255, 0.18) !important;
+        border-radius: 6px !important;
+        font-weight: 600 !important;
+        font-size: 0.92rem !important;
+        padding: 0.6rem 1.25rem !important;
+        backdrop-filter: blur(8px) !important;
+        box-shadow: none !important;
+        transition: background 0.15s ease, transform 0.15s ease !important;
     }}
     button[kind="secondary"]:hover {{
-        background: linear-gradient(135deg, rgba(37, 99, 235, 0.85) 0%, rgba(79, 70, 229, 0.85) 100%) !important;
-        border-color: #38bdf8 !important;
-        color: #ffffff !important;
-        transform: translateY(-2px) !important;
-        box-shadow: 0 8px 22px rgba(56, 189, 248, 0.4) !important;
+        background: rgba(109, 109, 110, 0.62) !important;
+        border-color: rgba(255, 255, 255, 0.35) !important;
+        color: #FFFFFF !important;
+        transform: translateY(-1px) !important;
     }}
 /* Small Glowing Floating Corner Button (Bottom-Right) */
     .st-key-gen_premium_link button {{
