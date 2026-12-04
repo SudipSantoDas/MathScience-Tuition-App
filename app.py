@@ -1102,9 +1102,14 @@ def whatsapp_fee_link(student: dict, institute_name: str) -> str:
 # ----------------------------------------------------
 st.markdown(f"""
 <style>
-    .stApp {{
+    html, body, #root, [data-testid="stAppViewContainer"], .main, .stApp {{
+        background-color: #141414 !important;
         background: #141414 !important;
+        max-width: 100vw !important;
+        overflow-x: hidden !important;
+        overscroll-behavior-y: contain !important;
     }}
+
     /* Scale section headings below hero so H1 stays the clear boss */
     [data-testid="stMarkdownContainer"] h2,
     [data-testid="stMarkdownContainer"] h3 {{
@@ -1125,24 +1130,26 @@ st.markdown(f"""
         gap: 14px !important;
         max-width: 100% !important;
     }}
+
     p, span, label, .stMarkdown p, [data-testid="stMarkdownContainer"] p {{
         color: #f1f5f9 !important;
     }}
-    html, body, [data-testid="stAppViewContainer"], .main {{
-        overscroll-behavior-y: contain !important;
-    }}
+
     [data-testid="stToolbar"],
     [data-testid="stDecoration"],
     [data-testid="stStatusWidget"],
     #MainMenu,
-    footer {{
+    footer,
+    div[class*="viewerBadge"] {{
         display: none !important;
         visibility: hidden !important;
     }}
+
     header[data-testid="stHeader"] {{
         background: transparent !important;
         z-index: 999995 !important;
     }}
+
     [data-testid="collapsedControl"],
     [data-testid="collapsedControl"] > button,
     [data-testid="stSidebarCollapseButton"],
@@ -1160,6 +1167,7 @@ st.markdown(f"""
         left: 12px !important;
         z-index: 999999 !important;
     }}
+
     [data-testid="collapsedControl"] > button,
     [data-testid="stSidebarCollapseButton"] > button,
     [data-testid="stSidebarCollapsedControl"] > button {{
@@ -1172,6 +1180,7 @@ st.markdown(f"""
         min-height: 40px !important;
         box-shadow: 0 0 18px rgba(56, 189, 248, 0.7) !important;
     }}
+
     [data-testid="collapsedControl"] svg,
     [data-testid="stSidebarCollapseButton"] svg,
     [data-testid="stSidebarCollapsedControl"] svg {{
@@ -1181,6 +1190,7 @@ st.markdown(f"""
         width: 20px !important;
         height: 20px !important;
     }}
+
     section[data-testid="stSidebar"] {{
         background-color: #0b1329 !important;
         background: linear-gradient(180deg, #091426 0%, #030a16 100%) !important;
@@ -1193,6 +1203,7 @@ st.markdown(f"""
         opacity: 1 !important;
         z-index: 999990 !important;
     }}
+
     section[data-testid="stSidebar"][data-collapsed="false"] {{
         display: flex !important;
         visibility: visible !important;
@@ -1200,21 +1211,23 @@ st.markdown(f"""
         transform: translateX(0px) !important;
         z-index: 999990 !important;
     }}
-    section[data-testid="stSidebar"][data-collapsed="true"] {{
-    }}
+
     section[data-testid="stSidebar"] * {{
         color: #f1f5f9 !important;
     }}
+
     section[data-testid="stSidebar"] h2,
     section[data-testid="stSidebar"] h2 span {{
         color: #ffffff !important;
         font-weight: 700 !important;
     }}
+
     div[data-baseweb="select"] > div {{
         background-color: #1e293b !important;
         border: 1px solid #38bdf8 !important;
         color: #ffffff !important;
     }}
+
     ul[data-baseweb="menu"],
     ul[data-baseweb="menu"] li,
     ul[data-baseweb="menu"] li div,
@@ -1223,11 +1236,13 @@ st.markdown(f"""
         color: #0f172a !important;
         font-weight: 700 !important;
     }}
+
     ul[data-baseweb="menu"] li:hover,
     ul[data-baseweb="menu"] li[aria-selected="true"] {{
         background-color: #e0f2fe !important;
         color: #0284c7 !important;
     }}
+
     div[data-baseweb="input"] > div,
     input.st-bc,
     input[type="text"],
@@ -1237,38 +1252,53 @@ st.markdown(f"""
         -webkit-text-fill-color: #ffffff !important;
         border: 1.5px solid #334155 !important;
         font-weight: 600 !important;
+        border-radius: 10px !important;
+        transition: border-color 0.15s ease, box-shadow 0.15s ease !important;
     }}
+
+    div[data-baseweb="input"] > div:focus-within {{
+        border-color: #38bdf8 !important;
+        box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.18) !important;
+    }}
+
     input::placeholder {{
         color: #94a3b8 !important;
         -webkit-text-fill-color: #94a3b8 !important;
         opacity: 1 !important;
     }}
+
     div[data-testid="stNumberInput"] button {{
         background-color: #1e293b !important;
         color: #38bdf8 !important;
         border: 1px solid #334155 !important;
     }}
+
     [data-testid="stExpander"] {{
         background: rgba(30, 41, 59, 0.72) !important;
         border: 1px solid rgba(56, 189, 248, 0.28) !important;
         border-radius: 12px !important;
     }}
+
     [data-testid="stExpander"] summary {{
         background: #1e293b !important;
         border-radius: 12px 12px 0 0 !important;
     }}
+
     [data-testid="stExpander"] summary * {{
         color: #ffffff !important;
         font-weight: 700 !important;
         font-size: 15px !important;
     }}
+
     [data-testid="stExpander"] summary svg {{
         fill: #38bdf8 !important;
     }}
+
     h1, h2, h3, h4, h5, h6 {{
         color: #ffffff !important;
         font-weight: 700 !important;
     }}
+
     div[data-testid="stFormSubmitButton"] button,
     .stButton button,
     button[kind="primaryFormSubmit"] {{
@@ -1282,7 +1312,7 @@ st.markdown(f"""
         transition: transform 0.16s ease, box-shadow 0.16s ease, filter 0.16s ease !important;
         width: 100% !important;
     }}
-    /* Netflix Primary Button: Signature Crimson (#E50914) */
+
     button[kind="primary"] {{
         background: #E50914 !important;
         color: #FFFFFF !important;
@@ -1295,13 +1325,13 @@ st.markdown(f"""
         box-shadow: 0 4px 16px rgba(229, 9, 20, 0.35) !important;
         transition: background 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease !important;
     }}
+
     button[kind="primary"]:hover {{
         background: #F40612 !important;
         transform: translateY(-1px) !important;
         box-shadow: 0 8px 24px rgba(229, 9, 20, 0.5) !important;
     }}
 
-    /* Netflix Secondary Button: Translucent Slate-Gray Glass */
     button[kind="secondary"] {{
         background: rgba(109, 109, 110, 0.38) !important;
         color: #FFFFFF !important;
@@ -1314,13 +1344,14 @@ st.markdown(f"""
         box-shadow: none !important;
         transition: background 0.15s ease, transform 0.15s ease !important;
     }}
+
     button[kind="secondary"]:hover {{
         background: rgba(109, 109, 110, 0.62) !important;
         border-color: rgba(255, 255, 255, 0.35) !important;
         color: #FFFFFF !important;
         transform: translateY(-1px) !important;
     }}
-/* Small Glowing Floating Corner Button (Bottom-Right) */
+
     .st-key-gen_premium_link button {{
         position: fixed !important;
         right: 22px !important;
@@ -1338,12 +1369,13 @@ st.markdown(f"""
         box-shadow: 0 0 16px rgba(16, 185, 129, 0.35), 0 4px 14px rgba(2, 6, 23, 0.55) !important;
         transition: transform 0.16s ease, box-shadow 0.16s ease, filter 0.16s ease !important;
     }}
+
     .st-key-gen_premium_link button:hover {{
         transform: translateY(-2px) scale(1.02) !important;
         filter: brightness(1.08) !important;
         box-shadow: 0 0 22px rgba(56, 189, 248, 0.55), 0 8px 20px rgba(2, 6, 23, 0.65) !important;
     }}
-    /* Color-Coded KPI Metric Cards */
+
     div[data-testid="stMetric"] {{
         background: linear-gradient(180deg, rgba(15, 23, 42, 0.92) 0%, rgba(15, 23, 42, 0.72) 100%) !important;
         border: 1px solid rgba(56, 189, 248, 0.28) !important;
@@ -1352,38 +1384,39 @@ st.markdown(f"""
         padding: 16px 20px !important;
         box-shadow: 0 8px 24px rgba(2, 6, 23, 0.45) !important;
     }}
+
     div[data-testid="column"]:nth-of-type(2) div[data-testid="stMetric"] {{
         border-top-color: #818cf8 !important;
         border-color: rgba(129, 140, 248, 0.28) !important;
     }}
+
     div[data-testid="column"]:nth-of-type(3) div[data-testid="stMetric"] {{
         border-top-color: #10b981 !important;
         border-color: rgba(16, 185, 129, 0.28) !important;
     }}
-    /* Refined Inputs */
-    div[data-baseweb="input"] > div, div[data-baseweb="select"] > div {{
-        background-color: rgba(15, 23, 42, 0.8) !important;
-        border: 1px solid rgba(148, 163, 184, 0.25) !important;
-        border-radius: 10px !important;
-        transition: border-color 0.15s ease, box-shadow 0.15s ease !important;
+
+    [data-testid="stMetricValue"] {{
+        font-size: 26px !important;
+        font-weight: 800;
+        color: #22d3ee !important;
     }}
-    div[data-baseweb="input"] > div:focus-within {{
-        border-color: #38bdf8 !important;
-        box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.18) !important;
+
+    [data-testid="stMetricLabel"] {{
+        color: #cbd5e1 !important;
+        font-weight: 600 !important;
     }}
-            0 0 24px rgba(244, 63, 94, 0.75),
-            0 0 42px rgba(124, 58, 237, 0.45),
-            inset 0 1px 0 rgba(255, 255, 255, 0.45) !important;
-    }}
+
     button[data-baseweb="tab"] {{
         color: #94a3b8 !important;
         font-weight: 600 !important;
         font-size: 15px !important;
     }}
+
     button[data-baseweb="tab"][aria-selected="true"] {{
         color: #38bdf8 !important;
         font-weight: 700 !important;
     }}
+
     .glass-card {{
         background: rgba(30, 41, 59, 0.65);
         backdrop-filter: blur(12px);
@@ -1393,6 +1426,7 @@ st.markdown(f"""
         padding: 18px;
         margin-bottom: 14px;
     }}
+
     .portal-btn {{
         display: inline-block;
         background: linear-gradient(135deg, #0284c7 0%, #06b6d4 100%);
@@ -1404,25 +1438,6 @@ st.markdown(f"""
         text-decoration: none;
         box-shadow: 0 0 16px rgba(6, 182, 212, 0.35);
     }}
-    [data-testid="stMetric"] {{
-        background: rgba(15, 23, 42, 0.82);
-        border: 1px solid rgba(56, 189, 248, 0.35);
-        border-radius: 14px;
-        padding: 12px 16px;
-        box-shadow: 0 0 16px rgba(2, 132, 199, 0.16);
-    }}
-    [data-testid="stMetricValue"] {{
-        font-size: 26px !important;
-        font-weight: 800;
-        color: #22d3ee !important;
-    }}
-    [data-testid="stMetricLabel"] {{
-        color: #cbd5e1 !important;
-        font-weight: 600 !important;
-    }}
-    div[data-testid="stToolbar"] {{ display: none !important; }}
-    footer {{ display: none !important; }}
-    div[class*="viewerBadge"] {{ display: none !important; }}
 
     [data-testid="stAlert"],
     [data-testid="stNotification"],
@@ -1434,6 +1449,7 @@ st.markdown(f"""
         border-radius: 12px !important;
         color: #f8fafc !important;
     }}
+
     [data-testid="stAlert"] *,
     [data-testid="stNotification"] *,
     div[data-baseweb="notification"] *,
@@ -1442,30 +1458,17 @@ st.markdown(f"""
         -webkit-text-fill-color: #f8fafc !important;
     }}
 
-    div[data-testid="stStatusWidget"] {{
-        display: flex !important;
-        visibility: visible !important;
-        opacity: 1 !important;
-        position: fixed !important;
-        top: 10px !important;
-        right: 12px !important;
-        z-index: 999999 !important;
-        background: rgba(2, 132, 199, 0.92) !important;
-        border-radius: 20px !important;
-        padding: 4px 10px !important;
-    }}
-    div[data-testid="stStatusWidget"] * {{
-        color: #ffffff !important;
-    }}
     div[data-testid="stToast"] {{
         background-color: #1e293b !important;
         border: 1.5px solid #38bdf8 !important;
         box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5) !important;
     }}
+
     div[data-testid="stToast"] * {{
         color: #ffffff !important;
         opacity: 1 !important;
     }}
+
     input[type="password"],
     input[type="date"] {{
         background-color: #0f172a !important;
@@ -1475,16 +1478,19 @@ st.markdown(f"""
         font-weight: 600 !important;
         color-scheme: dark;
     }}
+
     input[type="date"]::-webkit-calendar-picker-indicator {{
         filter: invert(1);
         opacity: 0.8;
     }}
+
     .stButton button:active,
     div[data-testid="stFormSubmitButton"] button:active {{
         transform: scale(0.97) !important;
         opacity: 0.85 !important;
         transition: transform 0.05s ease, opacity 0.05s ease !important;
     }}
+
     .login-guide-box {{
         background: rgba(56, 189, 248, 0.08);
         border: 1.5px solid #38bdf8;
@@ -1492,17 +1498,20 @@ st.markdown(f"""
         padding: 14px 18px;
         margin-bottom: 16px;
     }}
+
     .login-guide-box.signup {{
         background: rgba(74, 222, 128, 0.08);
         border-color: #4ade80;
     }}
+
     .block-container {{
         padding-top: 1.25rem !important;
         padding-bottom: 3rem !important;
         padding-left: 1rem !important;
         padding-right: 1rem !important;
     }}
-@media (max-width: 768px) {{
+
+    @media (max-width: 768px) {{
         section[data-testid="stSidebar"][data-collapsed="true"] {{
             display: none !important;
             visibility: hidden !important;
@@ -1527,7 +1536,6 @@ st.markdown(f"""
         }}
     }}
 </style>
-
 """, unsafe_allow_html=True)
 # ----------------------------------------------------
 # 7. SHARED HELPERS
