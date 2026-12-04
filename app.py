@@ -1769,7 +1769,7 @@ def show_landing_page():
     with cta2:
         b1, b2, b3 = st.columns(3)
         with b1:
-            if st.button("🚀 Start Free (15 Students)", use_container_width=True, key="hero_cta_signup"):
+            if st.button("🚀 Start Free (15 Students)", type="primary", use_container_width=True, key="hero_cta_signup"):
                 st.session_state.show_auth_portal = True
                 st.rerun()
         with b2:
