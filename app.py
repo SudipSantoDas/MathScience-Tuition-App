@@ -1753,16 +1753,37 @@ def show_landing_page():
 
     # Hero Banner
     st.markdown(f"""
-    <div style="background: #181818; border: 1px solid rgba(255, 255, 255, 0.12); border-radius: 12px; padding: 34px 24px; text-align: center; margin: 10px 0 24px 0; box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);">
-        <span style="background: rgba(229, 9, 20, 0.16); color: #f87171; border: 1px solid rgba(229, 9, 20, 0.35); padding: 4px 14px; border-radius: 20px; font-size: 12px; font-weight: 700;">
+    <div style="background: radial-gradient(circle at 50% 0%, rgba(229, 9, 20, 0.18) 0%, rgba(24, 24, 24, 0.96) 62%), #181818;
+                border: 1px solid rgba(255, 255, 255, 0.1);
+                border-top: 2px solid #E50914;
+                border-radius: 14px;
+                padding: 38px 24px 30px 24px;
+                text-align: center;
+                margin: 10px 0 22px 0;
+                box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);">
+        <span style="background: rgba(229, 9, 20, 0.16); color: #f87171; border: 1px solid rgba(229, 9, 20, 0.35); padding: 4px 14px; border-radius: 20px; font-size: 11.5px; font-weight: 700; letter-spacing: 0.05em;">
             BUILT FOR TUITION CENTERS &amp; COACHING INSTITUTES
         </span>
-        <h1 style="font-size: 32px; margin: 14px 0 10px 0; color: #ffffff; line-height: 1.2; font-weight: 800;">
+        <h1 style="font-size: 34px; margin: 16px 0 12px 0; color: #ffffff; line-height: 1.2; font-weight: 800; letter-spacing: -0.01em;">
             Manage Students, Attendance &amp; Fees in One Place
         </h1>
-        <p style="color: #d4d4d8; font-size: 15px; max-width: 640px; margin: 0 auto 8px auto; line-height: 1.6;">
-            Replace messy registers and WhatsApp follow-ups with dedicated portals for <strong style="color: #ffffff;">Admins</strong>, <strong style="color: #ffffff;">Teachers</strong>, and <strong style="color: #ffffff;">Parents</strong>. Set up your academy in under 60 seconds.
+        <p style="color: #d4d4d8; font-size: 15.5px; max-width: 630px; margin: 0 auto 24px auto; line-height: 1.6;">
+            Replace messy registers and WhatsApp follow-ups with dedicated portals for <strong style="color: #ffffff;">Admins</strong>, <strong style="color: #ffffff;">Teachers</strong>, and <strong style="color: #ffffff;">Parents</strong>.
         </p>
+        <div style="display: flex; justify-content: center; gap: 28px; flex-wrap: wrap; padding-top: 16px; border-top: 1px solid rgba(255, 255, 255, 0.08); max-width: 580px; margin: 0 auto;">
+            <div>
+                <div style="font-size: 18px; font-weight: 800; color: #ffffff;">₹0 Free Tier</div>
+                <div style="font-size: 12px; color: #a1a1aa;">Up to 15 Students</div>
+            </div>
+            <div>
+                <div style="font-size: 18px; font-weight: 800; color: #ffffff;">60 Seconds</div>
+                <div style="font-size: 12px; color: #a1a1aa;">Instant Academy Setup</div>
+            </div>
+            <div>
+                <div style="font-size: 18px; font-weight: 800; color: #ffffff;">3 Live Portals</div>
+                <div style="font-size: 12px; color: #a1a1aa;">Admin • Teacher • Parent</div>
+            </div>
+        </div>
     </div>
     """, unsafe_allow_html=True)
     cta1, cta2, cta3 = st.columns([1, 2, 1])
