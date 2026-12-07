@@ -142,23 +142,23 @@ class _TursoConnWrapper:
         self._raw = raw_conn
 
         def execute(self, sql, params=()):
-        if params is None:
-            params = ()
-        elif isinstance(params, (str, bytes)):
-            params = (params,)
-        elif isinstance(params, list):
-            params = tuple(params)
-        elif not isinstance(params, tuple):
-            try:
-                params = tuple(params)
-            except TypeError:
+            if params is None:
+                params = ()
+            elif isinstance(params, (str, bytes)):
                 params = (params,)
-
-        try:
-            cur = self._raw.execute(sql, params) if params else self._raw.execute(sql)
-        except Exception:
-            cur = self._raw.execute(sql, list(params)) if params else self._raw.execute(sql)
-        return _CompatCursor(cur)
+            elif isinstance(params, list):
+                params = tuple(params)
+            elif not isinstance(params, tuple):
+                try:
+                    params = tuple(params)
+                except TypeError:
+                    params = (params,)
+    
+            try:
+                cur = self._raw.execute(sql, params) if params else self._raw.execute(sql)
+            except Exception:
+                cur = self._raw.execute(sql, list(params)) if params else self._raw.execute(sql)
+            return _CompatCursor(cur)
 
 
     def executemany(self, sql, seq_of_params):
