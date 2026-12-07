@@ -142,50 +142,56 @@ class _TursoConnWrapper:
         self._raw = raw_conn
 
     def execute(self, sql, params=()):
-        if not isinstance(sql, str):
-            sql = "" if sql is None else str(sql)
-
+        if sql is None:
+            sql_str = ""
+        elif isinstance(sql, str):
+            sql_str = sql
+        else:
+            try:
+                sql_str = str(sql)
+            except Exception:
+                sql_str = ""
+    
         if params is None:
             bound = []
-        elif isinstance(params, (str, bytes)):
+        elif isinstance(params, (str, bytes, int, float, bool)):
             bound = [params]
         elif isinstance(params, (list, tuple)):
             bound = list(params)
         else:
             try:
                 bound = list(params)
-            except TypeError:
+            except Exception:
                 bound = [params]
-
-        has_placeholders = "?" in sql
+    
+        has_q = "?" in sql_str
         try:
-            if has_placeholders and len(bound) > 0:
-                cur = self._raw.execute(sql, bound)
+            if has_q and len(bound) > 0:
+                cur = self._raw.execute(sql_str, bound)
             else:
-                cur = self._raw.execute(sql)
-        except ValueError:
+                cur = self._raw.execute(sql_str)
+        except Exception:
             try:
-                cur = self._raw.execute(sql, tuple(bound)) if (has_placeholders and len(bound) > 0) else self._raw.execute(sql)
-            except ValueError:
-                cur = self._raw.execute(sql)
-
+                cur = self._raw.execute(sql_str, tuple(bound)) if (has_q and len(bound) > 0) else self._raw.execute(sql_str)
+            except Exception:
+                cur = self._raw.execute(sql_str)
+    
         return _CompatCursor(cur)
-
-    def executemany(self, sql, seq_of_params):
-        for params in seq_of_params:
-            self._raw.execute(sql, params)
-
-    def executescript(self, script: str):
-        for statement in script.split(";"):
-            statement = statement.strip()
-            if statement:
-                self._raw.execute(statement)
-
-    def commit(self):
-        try:
-            self._raw.commit()
-        except Exception as e:
-            st.warning(f"Database commit warning: {e}")
+        def executemany(self, sql, seq_of_params):
+            for params in seq_of_params:
+                self._raw.execute(sql, params)
+    
+        def executescript(self, script: str):
+            for statement in script.split(";"):
+                statement = statement.strip()
+                if statement:
+                    self._raw.execute(statement)
+    
+        def commit(self):
+            try:
+                self._raw.commit()
+            except Exception as e:
+                st.warning(f"Database commit warning: {e}")
 
 # ----------------------------------------------------
 # 2. PASSWORD HASHING
