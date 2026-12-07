@@ -187,7 +187,10 @@ class _TursoConnWrapper:
             for statement in script.split(";"):
                 stmt = statement.strip()
                 if stmt:
-                    self.execute(stmt)
+                    try:
+                        self.execute(stmt)
+                    except Exception:
+                        pass
     
         def commit(self):
             try:
