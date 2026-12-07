@@ -142,6 +142,9 @@ class _TursoConnWrapper:
         self._raw = raw_conn
 
     def execute(self, sql, params=()):
+        if not isinstance(sql, str):
+            sql = "" if sql is None else str(sql)
+
         if params is None:
             bound = ()
         elif isinstance(params, (str, bytes)):
