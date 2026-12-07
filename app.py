@@ -269,7 +269,7 @@ def _ensure_column(conn, table: str, column: str, coltype: str):
         st.warning(f"Could not verify/add column '{column}' on '{table}': {e}")
 
 def _create_schema(conn):
-    conn.executescript("""
+    for _stmt in """
     CREATE TABLE IF NOT EXISTS institutes (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         name TEXT NOT NULL,
@@ -350,7 +350,9 @@ def _create_schema(conn):
         status TEXT,
         created_at TEXT
     );
-    """)
+    """.split(";"):
+        if _stmt.strip():
+            conn.execute(_stmt.strip())
     conn.commit()
 
 def _ensure_multitenancy_columns(conn):
