@@ -159,13 +159,6 @@ class _TursoConnWrapper:
         except Exception:
             cur = self._raw.execute(sql, list(params)) if params else self._raw.execute(sql)
         return _CompatCursor(cur)
-    
-            try:
-                cur = self._raw.execute(sql, params) if params else self._raw.execute(sql)
-            except Exception:
-                cur = self._raw.execute(sql, list(params)) if params else self._raw.execute(sql)
-            return _CompatCursor(cur)
-
 
     def executemany(self, sql, seq_of_params):
         for params in seq_of_params:
