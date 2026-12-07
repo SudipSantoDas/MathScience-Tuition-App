@@ -353,7 +353,10 @@ def _create_schema(conn):
     """.split(";"):
         if _stmt.strip():
             conn.execute(_stmt.strip())
-    conn.commit()
+    if hasattr(conn, "commit"):
+        conn.commit()
+    elif hasattr(conn, "_raw") and hasattr(conn._raw, "commit"):
+        conn._raw.commit()
 
 def _ensure_multitenancy_columns(conn):
     _ensure_column(conn, "financial_records", "student_id", "TEXT")
