@@ -1547,6 +1547,14 @@ st.markdown(f"""
             transform: translateX(0px) !important;
             z-index: 999990 !important;
         }}
+        .st-key-gen_premium_link button {{
+        position: static !important;
+        right: auto !important;
+        bottom: auto !important;
+        width: 100% !important;
+        border-radius: 12px !important;
+        margin-top: 8px !important;
+    }}
     }}
 </style>
 """, unsafe_allow_html=True)
