@@ -182,10 +182,12 @@ class _TursoConnWrapper:
                 self._raw.execute(sql, params)
     
         def executescript(self, script: str):
+            if not script:
+                return
             for statement in script.split(";"):
-                statement = statement.strip()
-                if statement:
-                    self._raw.execute(statement)
+                stmt = statement.strip()
+                if stmt:
+                    self.execute(stmt)
     
         def commit(self):
             try:
