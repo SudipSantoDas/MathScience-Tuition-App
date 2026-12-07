@@ -143,21 +143,33 @@ class _TursoConnWrapper:
 
     def execute(self, sql, params=()):
         if params is None:
-            params = ()
+            bound = ()
         elif isinstance(params, (str, bytes)):
-            params = (params,)
-        elif isinstance(params, list):
-            params = tuple(params)
-        elif not isinstance(params, tuple):
+            bound = (params,)
+        elif isinstance(params, (list, tuple)):
+            bound = tuple(params)
+        else:
             try:
-                params = tuple(params)
+                bound = tuple(params)
             except TypeError:
-                params = (params,)
+                bound = (params,)
 
+        # Avoid passing empty bindings when SQL has no '?' placeholders
+        has_placeholders = "?" in sql
         try:
-            cur = self._raw.execute(sql, params) if params else self._raw.execute(sql)
+            if has_placeholders and len(bound) > 0:
+                cur = self._raw.execute(sql, bound)
+            else:
+                cur = self._raw.execute(sql)
+        except ValueError:
+            # Retry with list or without params if libsql rejects tuple/type
+            try:
+                cur = self._raw.execute(sql, list(bound)) if (has_placeholders and len(bound) > 0) else self._raw.execute(sql)
+            except Exception:
+                cur = self._raw.execute(sql)
         except Exception:
-            cur = self._raw.execute(sql, list(params)) if params else self._raw.execute(sql)
+            cur = self._raw.execute(sql, list(bound)) if (has_placeholders and len(bound) > 0) else self._raw.execute(sql)
+
         return _CompatCursor(cur)
 
     def executemany(self, sql, seq_of_params):
