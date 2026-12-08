@@ -165,16 +165,13 @@ class _TursoConnWrapper:
                 bound = [params]
     
         has_q = "?" in sql_str
-        try:
-            if has_q and len(bound) > 0:
-                cur = self._raw.execute(sql_str, bound)
-            else:
-                cur = self._raw.execute(sql_str)
-        except Exception:
+        if has_q and len(bound) > 0:
             try:
-                cur = self._raw.execute(sql_str, tuple(bound)) if (has_q and len(bound) > 0) else self._raw.execute(sql_str)
+                cur = self._raw.execute(sql_str, bound)
             except Exception:
-                cur = self._raw.execute(sql_str)
+                cur = self._raw.execute(sql_str, tuple(bound))
+        else:
+            cur = self._raw.execute(sql_str)
     
         return _CompatCursor(cur)
 
