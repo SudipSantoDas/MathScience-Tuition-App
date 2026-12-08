@@ -177,26 +177,27 @@ class _TursoConnWrapper:
                 cur = self._raw.execute(sql_str)
     
         return _CompatCursor(cur)
-        def executemany(self, sql, seq_of_params):
-            for params in seq_of_params:
-                self._raw.execute(sql, params)
-    
-        def executescript(self, script: str):
-            if not script:
-                return
-            for statement in script.split(";"):
-                stmt = statement.strip()
-                if stmt:
-                    try:
-                        self.execute(stmt)
-                    except Exception:
-                        pass
-    
-        def commit(self):
-            try:
-                self._raw.commit()
-            except Exception as e:
-                st.warning(f"Database commit warning: {e}")
+
+    def executemany(self, sql, seq_of_params):
+        for params in seq_of_params:
+            self._raw.execute(sql, params)
+
+    def executescript(self, script: str):
+        if not script:
+            return
+        for statement in script.split(";"):
+            stmt = statement.strip()
+            if stmt:
+                try:
+                    self.execute(stmt)
+                except Exception:
+                    pass
+
+    def commit(self):
+        try:
+            self._raw.commit()
+        except Exception as e:
+            st.warning(f"Database commit warning: {e}")
 
 # ----------------------------------------------------
 # 2. PASSWORD HASHING
@@ -772,21 +773,22 @@ def seed_demo_institute(conn) -> int:
     )
     conn.commit()
     return inst_id
-    
-    def get_or_create_premium_payment_link(conn, institute_id: int, institute_name: str, admin_email: str, force_new: bool = False) -> dict:
-        if not force_new:
-            existing = conn.execute(
-              "SELECT * FROM premium_payment_links WHERE institute_id=? AND status='created' ORDER BY created_at DESC LIMIT 1",
-              (institute_id,),
-            ).fetchone()
-            if existing:
-                return dict(existing)
-        else:
-            conn.execute(
-                "UPDATE premium_payment_links SET status='superseded' WHERE institute_id=? AND status='created'",
-                (institute_id,),
-            )
-            conn.commit()
+
+
+def get_or_create_premium_payment_link(conn, institute_id: int, institute_name: str, admin_email: str, force_new: bool = False) -> dict:
+    if not force_new:
+        existing = conn.execute(
+            "SELECT * FROM premium_payment_links WHERE institute_id=? AND status='created' ORDER BY created_at DESC LIMIT 1",
+            (institute_id,),
+        ).fetchone()
+        if existing:
+            return dict(existing)
+    else:
+        conn.execute(
+            "UPDATE premium_payment_links SET status='superseded' WHERE institute_id=? AND status='created'",
+            (institute_id,),
+        )
+        conn.commit()
 
     payload = {
         "amount": PREMIUM_UPGRADE_AMOUNT_INR * 100,
