@@ -164,20 +164,31 @@ class _TursoConnWrapper:
             except Exception:
                 bound = [params]
     
+        def _run_with_reconnect(fn):
+            try:
+                return fn()
+            except Exception:
+                self._reconnect()
+                return fn()
+
         has_q = "?" in sql_str
         if has_q and len(bound) > 0:
             try:
-                cur = self._raw.execute(sql_str, bound)
+                cur = _run_with_reconnect(lambda: self._raw.execute(sql_str, bound))
             except Exception:
-                cur = self._raw.execute(sql_str, tuple(bound))
+                cur = _run_with_reconnect(lambda: self._raw.execute(sql_str, tuple(bound)))
         else:
-            cur = self._raw.execute(sql_str)
-    
+            cur = _run_with_reconnect(lambda: self._raw.execute(sql_str))
+
         return _CompatCursor(cur)
 
     def executemany(self, sql, seq_of_params):
         for params in seq_of_params:
-            self._raw.execute(sql, params)
+            try:
+                self._raw.execute(sql, params)
+            except Exception:
+                self._reconnect()
+                self._raw.execute(sql, params)
 
     def executescript(self, script: str):
         if not script:
@@ -195,7 +206,17 @@ class _TursoConnWrapper:
             self._raw.commit()
         except Exception as e:
             st.warning(f"Database commit warning: {e}")
-
+    def _reconnect(self):
+        try:
+            if getattr(self, "_raw", None) is not None and hasattr(self._raw, "close"):
+                self._raw.close()
+        except Exception:
+            pass
+        if hasattr(self, "_connect") and callable(self._connect):
+            self._raw = self._connect()
+        elif hasattr(self, "dsn") and self.dsn:
+            import psycopg2
+            self._raw = psycopg2.connect(self.dsn)
 # ----------------------------------------------------
 # 2. PASSWORD HASHING
 # ----------------------------------------------------
@@ -472,49 +493,52 @@ def init_db(conn):
         conn.commit()
 
     seed_demo = os.environ.get("SEED_DEMO_DATA", "").strip().lower() in ("1", "true", "yes")
-    if seed_demo and conn.execute("SELECT COUNT(*) FROM institutes").fetchone()[0] == 0:
-        conn.execute(
-            "INSERT INTO institutes(name, owner_email, plan, student_limit, created_at) VALUES (?,?,?,?,?)",
-            ("Demo Academy", "admin@academy.com", "Premium", 999999, datetime.date.today().strftime("%Y-%m-%d")),
-        )
-        demo_institute_id = _last_insert_id(conn)
+        try:
+        if seed_demo and conn.execute("SELECT COUNT(*) FROM institutes").fetchone()[0] == 0:
+            conn.execute(
+                "INSERT INTO institutes(name, owner_email, plan, student_limit, created_at) VALUES (?,?,?,?,?)",
+                ("Demo Academy", "admin@academy.com", "Premium", 999999, datetime.date.today().strftime("%Y-%m-%d")),
+            )
+            demo_institute_id = _last_insert_id(conn)
 
-        conn.execute(
-            "INSERT INTO users(email, password_hash, role, institute_id, is_super_admin) VALUES (?,?,?,?,0)",
-            ("admin@academy.com", hash_password("admin123"), "Admin", demo_institute_id),
-        )
-        conn.execute(
-            "INSERT INTO users(email, password_hash, role, institute_id, is_super_admin) VALUES (?,?,?,?,0)",
-            ("teacher@academy.com", hash_password("teacher123"), "Teacher", demo_institute_id),
-        )
+            conn.execute(
+                "INSERT INTO users(email, password_hash, role, institute_id, is_super_admin) VALUES (?,?,?,?,0)",
+                ("admin@academy.com", hash_password("admin123"), "Admin", demo_institute_id),
+            )
+            conn.execute(
+                "INSERT INTO users(email, password_hash, role, institute_id, is_super_admin) VALUES (?,?,?,?,0)",
+                ("teacher@academy.com", hash_password("teacher123"), "Teacher", demo_institute_id),
+            )
 
-        demo_students = [
-            ("STU101", "Aarav Sharma", "Class 10", "Science", 1500, "parent1@academy.com"),
-            ("STU102", "Rohan Das", "Class 10", "Science", 1500, "parent2@academy.com"),
-        ]
-        conn.executemany(
-            "INSERT INTO students(id, name, grade, subject, fee, parent_email, institute_id) VALUES (?,?,?,?,?,?,?)",
-            [s + (demo_institute_id,) for s in demo_students],
-        )
-        conn.executemany(
-            "INSERT INTO users(email, password_hash, role, institute_id, is_super_admin) VALUES (?,?,?,?,0)",
-            [
-                ("parent1@academy.com", hash_password("parent123"), "Parent", demo_institute_id),
-                ("parent2@academy.com", hash_password("parent123"), "Parent", demo_institute_id),
-            ],
-        )
-        conn.executemany(
-            "INSERT INTO financial_records(tx_id, student, student_id, date, amount, type, method, institute_id) VALUES (?,?,?,?,?,?,?,?)",
-            [
-                ("TXN901", "Aarav Sharma", "STU101", "2026-09-01", 1500, "Tuition Fee", "UPI / Online", demo_institute_id),
-                ("TXN902", "Rohan Das", "STU102", "2026-09-03", 1500, "Tuition Fee", "Cash", demo_institute_id),
-            ],
-        )
-        conn.execute(
-            "INSERT INTO payment_status(student_id, status, institute_id) VALUES (?,?,?)",
-            ("STU101", "Paid", demo_institute_id),
-        )
-        conn.commit()
+            demo_students = [
+                ("STU101", "Aarav Sharma", "Class 10", "Science", 1500, "parent1@academy.com"),
+                ("STU102", "Rohan Das", "Class 10", "Science", 1500, "parent2@academy.com"),
+            ]
+            conn.executemany(
+                "INSERT INTO students(id, name, grade, subject, fee, parent_email, institute_id) VALUES (?,?,?,?,?,?,?)",
+                [s + (demo_institute_id,) for s in demo_students],
+            )
+            conn.executemany(
+                "INSERT INTO users(email, password_hash, role, institute_id, is_super_admin) VALUES (?,?,?,?,0)",
+                [
+                    ("parent1@academy.com", hash_password("parent123"), "Parent", demo_institute_id),
+                    ("parent2@academy.com", hash_password("parent123"), "Parent", demo_institute_id),
+                ],
+            )
+            conn.executemany(
+                "INSERT INTO financial_records(tx_id, student, student_id, date, amount, type, method, institute_id) VALUES (?,?,?,?,?,?,?,?)",
+                [
+                    ("TXN901", "Aarav Sharma", "STU101", "2026-09-01", 1500, "Tuition Fee", "UPI / Online", demo_institute_id),
+                    ("TXN902", "Rohan Das", "STU102", "2026-09-03", 1500, "Tuition Fee", "Cash", demo_institute_id),
+                ],
+            )
+            conn.execute(
+                "INSERT INTO payment_status(student_id, status, institute_id) VALUES (?,?,?)",
+                ("STU101", "Paid", demo_institute_id),
+            )
+            conn.commit()
+    except Exception:
+        st.warning("Demo data setup is temporarily busy. Please refresh or try again in a moment.")
 
     clean_sa_email = (SUPER_ADMIN_EMAIL or "").strip().lower()
     if (
