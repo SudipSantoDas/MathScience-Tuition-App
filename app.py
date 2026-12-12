@@ -493,8 +493,8 @@ def init_db(conn):
         conn.commit()
 
     seed_demo = os.environ.get("SEED_DEMO_DATA", "").strip().lower() in ("1", "true", "yes")
-        try:
-        if seed_demo and conn.execute("SELECT COUNT(*) FROM institutes").fetchone()[0] == 0:
+    try:
+            if seed_demo and conn.execute("SELECT COUNT(*) FROM institutes").fetchone()[0] == 0:
             conn.execute(
                 "INSERT INTO institutes(name, owner_email, plan, student_limit, created_at) VALUES (?,?,?,?,?)",
                 ("Demo Academy", "admin@academy.com", "Premium", 999999, datetime.date.today().strftime("%Y-%m-%d")),
