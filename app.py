@@ -384,7 +384,26 @@ def _create_schema(conn):
         conn.commit()
     elif hasattr(conn, "_raw") and hasattr(conn._raw, "commit"):
         conn._raw.commit()
+def _ensure_column(conn, table: str, column: str, coltype: str):
+    try:
+        rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
+        existing_cols = []
+        for r in rows:
+            if isinstance(r, dict):
+                existing_cols.append(r.get("name"))
+            else:
+                try:
+                    existing_cols.append(r["name"])
+                except Exception:
+                    existing_cols.append(r[1])
+        if column not in existing_cols:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {coltype}")
+            conn.commit()
+    except Exception as e:
+        st.warning(f"Could not verify/add column '{column}' on '{table}': {e}")
 
+
+def _ensure_multitenancy_columns(conn):
 def _ensure_multitenancy_columns(conn):
     _ensure_column(conn, "financial_records", "student_id", "TEXT")
     _ensure_column(conn, "users", "institute_id", "INTEGER")
