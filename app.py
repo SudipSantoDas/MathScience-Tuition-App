@@ -214,9 +214,12 @@ class _TursoConnWrapper:
             pass
         if hasattr(self, "_connect") and callable(self._connect):
             self._raw = self._connect()
-        elif hasattr(self, "dsn") and self.dsn:
-            import psycopg2
-            self._raw = psycopg2.connect(self.dsn)
+        elif hasattr(self, "url") and self.url:
+            import libsql
+            self._raw = libsql.connect(
+                database=self.url,
+                auth_token=getattr(self, "auth_token", None),
+            )
 # ----------------------------------------------------
 # 2. PASSWORD HASHING
 # ----------------------------------------------------
