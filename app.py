@@ -404,7 +404,6 @@ def _ensure_column(conn, table: str, column: str, coltype: str):
 
 
 def _ensure_multitenancy_columns(conn):
-def _ensure_multitenancy_columns(conn):
     _ensure_column(conn, "financial_records", "student_id", "TEXT")
     _ensure_column(conn, "users", "institute_id", "INTEGER")
     _ensure_column(conn, "users", "is_super_admin", "INTEGER DEFAULT 0")
