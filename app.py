@@ -247,7 +247,6 @@ def is_valid_email(email: str) -> bool:
 # ----------------------------------------------------
 # 3. DATABASE LAYER
 # ----------------------------------------------------
-@st.cache_resource
 _DB_INITIALIZED = False
 
 def _open_turso_wrapper():
