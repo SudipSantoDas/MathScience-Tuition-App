@@ -138,8 +138,10 @@ class _CompatCursor:
         return [self._wrap(r) for r in self._raw.fetchall()]
 
 class _TursoConnWrapper:
-    def __init__(self, raw_conn):
+    def __init__(self, raw_conn, url=None, auth_token=None):
         self._raw = raw_conn
+        self.url = url if url is not None else globals().get("TURSO_DATABASE_URL")
+        self.auth_token = auth_token if auth_token is not None else globals().get("TURSO_AUTH_TOKEN")
 
     def execute(self, sql, params=()):
         if sql is None:
@@ -164,21 +166,21 @@ class _TursoConnWrapper:
             except Exception:
                 bound = [params]
     
-        def _run_with_reconnect(fn):
+        def _run_with_reconnect(op):
             try:
-                return fn()
+                return op(self._raw)
             except Exception:
                 self._reconnect()
-                return fn()
+                return op(self._raw)
 
         has_q = "?" in sql_str
         if has_q and len(bound) > 0:
             try:
-                cur = _run_with_reconnect(lambda: self._raw.execute(sql_str, bound))
+                cur = _run_with_reconnect(lambda raw: raw.execute(sql_str, bound))
             except Exception:
-                cur = _run_with_reconnect(lambda: self._raw.execute(sql_str, tuple(bound)))
+                cur = _run_with_reconnect(lambda raw: raw.execute(sql_str, tuple(bound)))
         else:
-            cur = _run_with_reconnect(lambda: self._raw.execute(sql_str))
+            cur = _run_with_reconnect(lambda raw: raw.execute(sql_str))
 
         return _CompatCursor(cur)
 
@@ -206,12 +208,10 @@ class _TursoConnWrapper:
             self._raw.commit()
         except Exception as e:
             st.warning(f"Database commit warning: {e}")
+
     def _reconnect(self):
-        try:
-            if getattr(self, "_raw", None) is not None and hasattr(self._raw, "close"):
-                self._raw.close()
-        except Exception:
-            pass
+        # Drop reference to the stale stream without calling .close() on a dead Hrana handle
+        self._raw = None
         if hasattr(self, "_connect") and callable(self._connect):
             self._raw = self._connect()
         elif hasattr(self, "url") and self.url:
@@ -248,19 +248,30 @@ def is_valid_email(email: str) -> bool:
 # 3. DATABASE LAYER
 # ----------------------------------------------------
 @st.cache_resource
+_DB_INITIALIZED = False
+
+def _open_turso_wrapper():
+    import libsql
+    raw_conn = libsql.connect(database=TURSO_DATABASE_URL, auth_token=TURSO_AUTH_TOKEN)
+    return _TursoConnWrapper(raw_conn)
+
 def _create_raw_connection():
+    global _DB_INITIALIZED
     if USE_TURSO:
-        import libsql
-        raw_conn = libsql.connect(database=TURSO_DATABASE_URL, auth_token=TURSO_AUTH_TOKEN)
-        conn = _TursoConnWrapper(raw_conn)
-        _create_schema(conn)
-        _ensure_multitenancy_columns(conn)
-        _migrate_local_file_into_turso_if_needed(conn)
+        conn = _open_turso_wrapper()
+        if not _DB_INITIALIZED:
+            _create_schema(conn)
+            _ensure_multitenancy_columns(conn)
+            _migrate_local_file_into_turso_if_needed(conn)
+            init_db(conn)
+            _DB_INITIALIZED = True
     else:
         conn = sqlite3.connect(DB_PATH, check_same_thread=False)
         conn.row_factory = sqlite3.Row
-        _create_schema(conn)
-    init_db(conn)
+        if not _DB_INITIALIZED:
+            _create_schema(conn)
+            init_db(conn)
+            _DB_INITIALIZED = True
     return conn
 
 @st.cache_resource
@@ -274,21 +285,16 @@ def get_connection():
         conn = _create_raw_connection()
         holder["conn"] = conn
         return conn
+
     try:
         conn.execute("SELECT 1").fetchone()
-    except Exception:
+    except BaseException:
+        # Discard stale/panicked connection and create a fresh one once
+        holder["conn"] = None
         conn = _create_raw_connection()
         holder["conn"] = conn
-    return conn
 
-def _ensure_column(conn, table: str, column: str, coltype: str):
-    try:
-        existing_cols = [r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()]
-        if column not in existing_cols:
-            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {coltype}")
-            conn.commit()
-    except Exception as e:
-        st.warning(f"Could not verify/add column '{column}' on '{table}': {e}")
+    return conn
 
 def _create_schema(conn):
     for _stmt in """
