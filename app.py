@@ -2576,7 +2576,8 @@ def show_teacher_dashboard():
 
     if st.session_state.get("logged_in_role") == "Teacher":
         logout_button("teacher_logout_btn")
-
+        st.divider()
+            render_mathscience_resources(limit=5)
 # ----------------------------------------------------
 # 10. VIEW: PARENT DASHBOARD
 # ----------------------------------------------------
