@@ -2573,11 +2573,10 @@ def show_teacher_dashboard():
                 """, unsafe_allow_html=True)
         else:
             st.info("No notices posted yet. Use the form above to broadcast an update.")
-
+    st.divider()
+    render_mathscience_resources(limit=5)
     if st.session_state.get("logged_in_role") == "Teacher":
         logout_button("teacher_logout_btn")
-        st.divider()
-        render_mathscience_resources(limit=5)
 # ----------------------------------------------------
 # 10. VIEW: PARENT DASHBOARD
 # ----------------------------------------------------
