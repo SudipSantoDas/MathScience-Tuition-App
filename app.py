@@ -23,7 +23,59 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded"
 )
-
+@st.cache_data(ttl=3600)
+def fetch_mathscience_posts(limit=5):
+  url = f"https://mathscience.in/wp-json/wp/v2/posts?per_page={limit}&_fields=title,excerpt,link"
+  try:
+    req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+    with urllib.request.urlopen(req, timeout=6) as resp:
+      data = json.loads(resp.read().decode("utf-8"))
+    posts = []
+    for item in data:
+      title = html.unescape(item.get("title", {}).get("rendered", ""))
+      raw_excerpt = item.get("excerpt", {}).get("rendered", "")
+      no_style = re.sub(
+          r"<style.*?>.*?</style>", "", raw_excerpt, flags=re.DOTALL
+      )
+      clean_excerpt = html.unescape(re.sub(r"<[^>]+>", "", no_style)).strip()
+      clean_excerpt = re.sub(r"\s+", " ", clean_excerpt)
+      if not clean_excerpt or clean_excerpt.startswith("."):
+        clean_excerpt = (
+            "Read complete step-by-step study notes and exam guides on"
+            " MathScience.in."
+        )
+      elif len(clean_excerpt) > 130:
+        clean_excerpt = clean_excerpt[:130].rsplit(" ", 1)[0] + "..."
+      posts.append({
+          "title": title,
+          "excerpt": clean_excerpt,
+          "link": item.get("link", "https://mathscience.in"),
+      })
+    return posts
+  except Exception:
+    return []
+def render_mathscience_resources(limit=5):
+  st.markdown("### 📚 Free Study Notes & Exam Guides")
+  posts = fetch_mathscience_posts(limit=limit)
+  if not posts:
+    st.markdown(
+        '<a href="https://mathscience.in" target="_blank"'
+        ' rel="noopener noreferrer" style="color:#38bdf8; font-weight:600;">'
+        'Explore Free Study Notes on MathScience.in ↗</a>',
+        unsafe_allow_html=True,
+    )
+    return
+  for post in posts:
+    st.markdown(
+        f"""
+        <div style="background:#111827; border:1px solid rgba(56,189,248,0.25); border-radius:12px; padding:14px; margin-bottom:10px;">
+            <div style="color:#f8fafc; font-weight:700; font-size:15px; margin-bottom:6px;">{post['title']}</div>
+            <div style="color:#94a3b8; font-size:13px; margin-bottom:10px;">{post['excerpt']}</div>
+            <a href="{post['link']}" target="_blank" rel="noopener noreferrer" style="color:#38bdf8; font-weight:600; font-size:13px; text-decoration:none;">Open Guide on MathScience.in ↗</a>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "academy.db")
 
 # Free-tier student cap. Institutes above this need to be flipped to Premium
@@ -2645,7 +2697,8 @@ def show_parent_dashboard():
 
     if st.session_state.get("logged_in_role") == "Parent":
         logout_button("parent_logout_btn")
-
+        st.divider()
+    render_mathscience_resources(limit=5)
 # ----------------------------------------------------
 # 11. VIEW: ADMIN DASHBOARD
 # ----------------------------------------------------
