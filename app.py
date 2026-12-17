@@ -2340,11 +2340,11 @@ def show_teacher_dashboard():
         "⚙️ Settings",
     ])
 
-        all_students = list_students(conn, institute_id)
-        locale = get_institute_locale(conn, institute_id)
-        st.caption(f"Currency: **{locale['currency_code']} ({locale['currency_symbol']})** · Group Label: **{locale['group_label']}**")
+all_students = list_students(conn, institute_id)
+locale = get_institute_locale(conn, institute_id)
+st.caption(f"Currency: **{locale['currency_code']} ({locale['currency_symbol']})** · Group Label: **{locale['group_label']}**")
 
-    with tab_students:
+with tab_students:
         st.subheader("Academy Student Roster")
 
         roster_search = st.text_input(
