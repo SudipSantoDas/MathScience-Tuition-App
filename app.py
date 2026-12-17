@@ -2466,36 +2466,36 @@ with tab_attendance:
             index=0,
             key="att_desk_room_selector"
         )
-            active_roster = all_students if selected_class == "All Classes" else \
-                [s for s in all_students if s.get("grade") == selected_class]
+        active_roster = all_students if selected_class == "All Classes" else \
+            [s for s in all_students if s.get("grade") == selected_class]
 
-        col_a, col_b = st.columns(2)
-        with col_a:
-            if st.button("✅ Mark All Present", use_container_width=True, key="mark_all_btn"):
-                st.toast("Marking everyone present…", icon="✅")
-                st.session_state.att_mark_default = True
-                st.session_state.att_batch_stamp = st.session_state.get("att_batch_stamp", 0) + 1
-        with col_b:
-            if st.button("⭕ Clear All", use_container_width=True, key="clear_all_btn"):
-                st.toast("Clearing all…", icon="⭕")
-                st.session_state.att_mark_default = False
-                st.session_state.att_batch_stamp = st.session_state.get("att_batch_stamp", 0) + 1
-
-        if "att_mark_default" not in st.session_state:
+    col_a, col_b = st.columns(2)
+    with col_a:
+        if st.button("✅ Mark All Present", use_container_width=True, key="mark_all_btn"):
+            st.toast("Marking everyone present…", icon="✅")
             st.session_state.att_mark_default = True
-        batch_stamp = st.session_state.get("att_batch_stamp", 0)
+            st.session_state.att_batch_stamp = st.session_state.get("att_batch_stamp", 0) + 1
+    with col_b:
+        if st.button("⭕ Clear All", use_container_width=True, key="clear_all_btn"):
+            st.toast("Clearing all…", icon="⭕")
+            st.session_state.att_mark_default = False
+            st.session_state.att_batch_stamp = st.session_state.get("att_batch_stamp", 0) + 1
 
-        attendance_status = {}
-        st.write("---")
-        for s in active_roster:
-            s_id = s["id"]
-            default_checked = existing_for_date.get(s_id, None)
-            default_checked = (default_checked == "Present") if default_checked is not None else st.session_state.att_mark_default
-            attendance_status[s_id] = st.checkbox(
-                f"{s['name']} — {s['grade']} ({s.get('subject', 'General')})",
-                value=default_checked,
-                key=f"att_check_{s_id}_{today_str}_{batch_stamp}"
-            )
+    if "att_mark_default" not in st.session_state:
+        st.session_state.att_mark_default = True
+    batch_stamp = st.session_state.get("att_batch_stamp", 0)
+
+    attendance_status = {}
+    st.write("---")
+    for s in active_roster:
+        s_id = s["id"]
+        default_checked = existing_for_date.get(s_id, None)
+        default_checked = (default_checked == "Present") if default_checked is not None else st.session_state.att_mark_default
+        attendance_status[s_id] = st.checkbox(
+            f"{s['name']} — {s['grade']} ({s.get('subject', 'General')})",
+            value=default_checked,
+            key=f"att_check_{s_id}_{today_str}_{batch_stamp}"
+        )
 
         if st.button("Submit Attendance Register", use_container_width=True, key="submit_att_btn"):
             entries = [
