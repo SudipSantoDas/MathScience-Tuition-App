@@ -2443,12 +2443,12 @@ with tab_students:
 
 with tab_attendance:
     st.subheader("Daily Attendance Register")
-        selected_date = st.date_input(
-            "Attendance Date",
-            value=datetime.date.today(),
-            max_value=datetime.date.today(),
-            key="att_desk_date_picker",
-            help="Pick a past date to correct or fill in attendance you missed logging that day."
+    selected_date = st.date_input(
+        "Attendance Date",
+        value=datetime.date.today(),
+        max_value=datetime.date.today(),
+        key="att_desk_date_picker",
+        help="Pick a past date to correct or fill in attendance you missed logging that day."
         )
         today_str = selected_date.strftime("%Y-%m-%d")
         existing_for_date = attendance_for_date(conn, institute_id, today_str)
