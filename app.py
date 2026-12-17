@@ -2497,21 +2497,21 @@ def show_teacher_dashboard():
                 key=f"att_check_{s_id}_{today_str}_{batch_stamp}"
             )
     
-            if st.button("Submit Attendance Register", use_container_width=True, key="att_submit_unique_final"):
-                entries = [
-                    {
-                        "student_id": s["id"],
-                        "status": "Present" if attendance_status.get(s["id"]) else "Absent",
-                        "class_name": s.get("grade", "General"),
-                    }
-                    for s in active_roster
-                ]
-                st.toast("Saving attendance…", icon="⏳")
-                with st.spinner("Saving attendance…"):
-                    save_attendance(conn, institute_id, today_str, entries)
-                present_count = sum(1 for e in entries if e["status"] == "Present")
-                st.success(f"Attendance recorded for {today_str}! Present: {present_count} | Absent: {len(entries) - present_count}")
-    
+        if st.button("Submit Attendance Register", use_container_width=True, key="att_submit_unique_final"):
+            entries = [
+                {
+                    "student_id": s["id"],
+                    "status": "Present" if attendance_status.get(s["id"]) else "Absent",
+                    "class_name": s.get("grade", "General"),
+                }
+                for s in active_roster
+            ]
+            st.toast("Saving attendance…", icon="⏳")
+            with st.spinner("Saving attendance…"):
+                save_attendance(conn, institute_id, today_str, entries)
+            present_count = sum(1 for e in entries if e["status"] == "Present")
+            st.success(f"Attendance recorded for {today_str}! Present: {present_count} | Absent: {len(entries) - present_count}")
+
         with tab_financial:
             st.subheader("Tuition Fee Management")
     
