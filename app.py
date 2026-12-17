@@ -81,7 +81,73 @@ DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "academy.db")
 # Free-tier student cap. Institutes above this need to be flipped to Premium
 # (manually, via the Super Admin console, until online billing is wired up).
 FREE_STUDENT_LIMIT = 15
+CURRENCY_OPTIONS = {
+    "INR (₹)": ("INR", "₹"),
+    "USD ($)": ("USD", "$"),
+    "EUR (€)": ("EUR", "€"),
+    "GBP (£)": ("GBP", "£"),
+}
 
+GROUP_LABEL_OPTIONS = ["Batch", "Class", "Cohort", "Section"]
+
+
+def ensure_institute_locale_columns(conn):
+    """Safely adds currency and group label columns to existing institutes tables."""
+    existing_cols = set()
+    try:
+        rows = conn.execute("PRAGMA table_info(institutes)").fetchall()
+        for row in rows:
+            col_name = row[1] if isinstance(row, (tuple, list)) else row["name"]
+            existing_cols.add(col_name)
+    except Exception:
+        pass
+
+    migrations = [
+        ("currency_code", "TEXT DEFAULT 'INR'"),
+        ("currency_symbol", "TEXT DEFAULT '₹'"),
+        ("group_label", "TEXT DEFAULT 'Batch'"),
+    ]
+    for col_name, col_def in migrations:
+        if col_name not in existing_cols:
+            try:
+                conn.execute(f"ALTER TABLE institutes ADD COLUMN {col_name} {col_def}")
+            except Exception:
+                pass
+
+def get_institute_locale(conn, institute_id):
+    defaults = {
+        "currency_code": "INR",
+        "currency_symbol": "₹",
+        "group_label": "Batch",
+    }
+    if not institute_id:
+        return defaults
+    try:
+        row = conn.execute(
+            """
+            SELECT currency_code, currency_symbol, group_label
+            FROM institutes
+            WHERE id = ? OR institute_id = ?
+            LIMIT 1
+            """,
+            (institute_id, institute_id),
+        ).fetchone()
+        if row:
+            code = row[0] if isinstance(row, (tuple, list)) else row["currency_code"]
+            symbol = row[1] if isinstance(row, (tuple, list)) else row["currency_symbol"]
+            label = row[2] if isinstance(row, (tuple, list)) else row["group_label"]
+            return {
+                "currency_code": code or "INR",
+                "currency_symbol": symbol or "₹",
+                "group_label": label or "Batch",
+            }
+    except Exception:
+        pass
+    return defaults
+    try:
+        conn.commit()
+    except Exception:
+        pass
 # Super Admin (platform owner) credentials — only used the very first time the
 # app runs against a brand-new database, to seed the account. Set these as
 # environment variables on Streamlit Cloud (Settings -> Secrets) BEFORE first
@@ -436,6 +502,7 @@ def _create_schema(conn):
         conn.commit()
     elif hasattr(conn, "_raw") and hasattr(conn._raw, "commit"):
         conn._raw.commit()
+    ensure_institute_locale_columns(conn)
 def _ensure_column(conn, table: str, column: str, coltype: str):
     try:
         rows = conn.execute(f"PRAGMA table_info({table})").fetchall()
@@ -2266,20 +2333,24 @@ def show_teacher_dashboard():
         </div>
         """, unsafe_allow_html=True)
 
-    tab_students, tab_attendance, tab_financial, tab_notices = st.tabs([
-        "👥 Student Management",
-        "📅 Attendance Desk",
-        "💰 Financial Desk",
-        "📢 Notice Board"
-    ])
+tab_students, tab_attendance, tab_financial, tab_notices, tab_settings = st.tabs([
+    "👥 Student Management",
+    "📅 Attendance Desk",
+    "💰 Financial Desk",
+    "📢 Notice Board",
+    "⚙️ Settings",
+])
 
     all_students = list_students(conn, institute_id)
+
+    locale = get_institute_locale(conn, institute_id)
+    st.caption(f"Currency: **{locale['currency_code']} ({locale['currency_symbol']})** · Group Label: **{locale['group_label']}**")
 
     with tab_students:
         st.subheader("Academy Student Roster")
 
         roster_search = st.text_input(
-            "🔎 Search roster", placeholder="Search by name, ID, grade, subject, or parent email…",
+            " 🔍 Search roster", placeholder=f"Search by name, ID, {locale['group_label'].lower()}, subject, or parent email...",
             key="teacher_roster_search"
         )
         displayed_students = filter_students(all_students, roster_search)
@@ -2456,9 +2527,9 @@ def show_teacher_dashboard():
 
             col_rev1, col_rev2 = st.columns(2)
             with col_rev1:
-                st.metric("Total Collected", f"₹{total_collected:,}")
+                st.metric("Total Collected", f"{locale['currency_symbol']}{total_collected:,}")
             with col_rev2:
-                st.metric("Pending / Due", f"₹{total_due:,}")
+                st.metric("Pending / Due", f"{locale['currency_symbol']}{total_due:,}")
 
             st.write("---")
             st.markdown("### Update Student Payment Status")
@@ -2474,7 +2545,7 @@ def show_teacher_dashboard():
                         badge = "🟢 Paid" if current_val == "Paid" else "🔴 Unpaid"
                         st.markdown(
                             f"**{esc(student['name'])}** ({esc(student['grade'])})<br>"
-                            f"<span style='color:#94a3b8;'>Fee: ₹{student['fee']:,} • Status: {badge}</span>",
+                            f"<span style='color:#94a3b8;'>Fee: {locale['currency_symbol']}{student['fee']:,} • Status: {badge}</span>",
                             unsafe_allow_html=True
                         )
                     with f_col2:
@@ -2577,6 +2648,8 @@ def show_teacher_dashboard():
     render_mathscience_resources(limit=5)
     if st.session_state.get("logged_in_role") == "Teacher":
         logout_button("teacher_logout_btn")
+    
+      
 # ----------------------------------------------------
 # 10. VIEW: PARENT DASHBOARD
 # ----------------------------------------------------
