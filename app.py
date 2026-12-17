@@ -2332,18 +2332,17 @@ def show_teacher_dashboard():
             </div>
         </div>
         """, unsafe_allow_html=True)
+    tab_students, tab_attendance, tab_financial, tab_notices, tab_settings = st.tabs([
+        "👥 Student Management",
+        "📅 Attendance Desk",
+        "💰 Financial Desk",
+        "📢 Notice Board",
+        "⚙️ Settings",
+    ])
 
-tab_students, tab_attendance, tab_financial, tab_notices, tab_settings = st.tabs([
-    "👥 Student Management",
-    "📅 Attendance Desk",
-    "💰 Financial Desk",
-    "📢 Notice Board",
-    "⚙️ Settings",
-])
-
-    all_students = list_students(conn, institute_id)
-    locale = get_institute_locale(conn, institute_id)
-    st.caption(f"Currency: **{locale['currency_code']} ({locale['currency_symbol']})** · Group Label: **{locale['group_label']}**")
+all_students = list_students(conn, institute_id)
+locale = get_institute_locale(conn, institute_id)
+st.caption(f"Currency: **{locale['currency_code']} ({locale['currency_symbol']})** · Group Label: **{locale['group_label']}**")
 
     with tab_students:
         st.subheader("Academy Student Roster")
