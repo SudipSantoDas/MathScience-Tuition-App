@@ -2646,6 +2646,51 @@ def show_teacher_dashboard():
         render_mathscience_resources(limit=5)
         if st.session_state.get("logged_in_role") == "Teacher":
             logout_button("teacher_logout_btn")
+        with tab_settings:
+        st.subheader("Institute Locale & Terminology")
+
+        currency_labels = list(CURRENCY_OPTIONS.keys())
+        current_pair = (locale.get("currency_code", "INR"), locale.get("currency_symbol", "₹"))
+        default_curr_idx = 0
+        for idx, label in enumerate(currency_labels):
+            if CURRENCY_OPTIONS[label] == current_pair:
+                default_curr_idx = idx
+                break
+
+        selected_curr_label = st.selectbox(
+            "Currency",
+            options=currency_labels,
+            index=default_curr_idx,
+            key=f"teacher_curr_select_{institute_id}",
+        )
+
+        current_group = locale.get("group_label", "Batch")
+        default_group_idx = (
+            GROUP_LABEL_OPTIONS.index(current_group)
+            if current_group in GROUP_LABEL_OPTIONS
+            else 0
+        )
+        selected_group_label = st.selectbox(
+            "Group Label",
+            options=GROUP_LABEL_OPTIONS,
+            index=default_group_idx,
+            key=f"teacher_group_select_{institute_id}",
+        )
+
+        if st.button("Save Locale Settings", use_container_width=True, key=f"save_locale_{institute_id}"):
+            new_code, new_symbol = CURRENCY_OPTIONS[selected_curr_label]
+            conn.execute(
+                """
+                UPDATE institutes
+                SET currency_code = ?, currency_symbol = ?, group_label = ?
+                WHERE id = ? OR institute_id = ?
+                """,
+                (new_code, new_symbol, selected_group_label, institute_id, institute_id),
+            )
+            if hasattr(conn, "commit"):
+                conn.commit()
+            st.success("Locale settings updated!")
+            st.rerun()    
         
       
 # ----------------------------------------------------
