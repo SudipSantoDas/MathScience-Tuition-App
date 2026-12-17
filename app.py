@@ -2456,16 +2456,16 @@ with tab_attendance:
 
     registered_rooms = sorted(list(set(s.get("grade", "").strip() for s in all_students if s.get("grade"))))
 
-        if not registered_rooms:
-            st.info("No student rooms registered yet. Add students under Student Management first.")
-            active_roster = []
-        else:
-            selected_class = st.selectbox(
-                "Select Class / Room to Mark",
-                options=["All Classes"] + registered_rooms,
-                index=0,
-                key="att_desk_room_selector"
-            )
+    if not registered_rooms:
+        st.info("No student rooms registered yet. Add students under Student Management first.")
+        active_roster = []
+    else:
+        selected_class = st.selectbox(
+            "Select Class / Room to Mark",
+            options=["All Classes"] + registered_rooms,
+            index=0,
+            key="att_desk_room_selector"
+        )
             active_roster = all_students if selected_class == "All Classes" else \
                 [s for s in all_students if s.get("grade") == selected_class]
 
