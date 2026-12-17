@@ -2441,8 +2441,8 @@ with tab_students:
             else:
                 st.write("No students available to remove.")
 
-    with tab_attendance:
-        st.subheader("Daily Attendance Register")
+with tab_attendance:
+    st.subheader("Daily Attendance Register")
         selected_date = st.date_input(
             "Attendance Date",
             value=datetime.date.today(),
