@@ -2646,7 +2646,7 @@ def show_teacher_dashboard():
         render_mathscience_resources(limit=5)
         if st.session_state.get("logged_in_role") == "Teacher":
             logout_button("teacher_logout_btn")
-        with tab_settings:
+    with tab_settings:
         st.subheader("Institute Locale & Terminology")
 
         currency_labels = list(CURRENCY_OPTIONS.keys())
