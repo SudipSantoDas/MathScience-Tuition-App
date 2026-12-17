@@ -2450,11 +2450,11 @@ with tab_attendance:
         key="att_desk_date_picker",
         help="Pick a past date to correct or fill in attendance you missed logging that day."
         )
-        today_str = selected_date.strftime("%Y-%m-%d")
-        existing_for_date = attendance_for_date(conn, institute_id, today_str)
-        st.caption(f"Logging Record for: **{today_str}**" + (" _(editing a saved record)_" if existing_for_date else ""))
+    today_str = selected_date.strftime("%Y-%m-%d")
+    existing_for_date = attendance_for_date(conn, institute_id, today_str)
+    st.caption(f"Logging Record for: **{today_str}**" + (" _(editing a saved record)_" if existing_for_date else ""))
 
-        registered_rooms = sorted(list(set(s.get("grade", "").strip() for s in all_students if s.get("grade"))))
+    registered_rooms = sorted(list(set(s.get("grade", "").strip() for s in all_students if s.get("grade"))))
 
         if not registered_rooms:
             st.info("No student rooms registered yet. Add students under Student Management first.")
