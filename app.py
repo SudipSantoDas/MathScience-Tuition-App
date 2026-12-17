@@ -2497,7 +2497,7 @@ def show_teacher_dashboard():
                 key=f"att_check_{s_id}_{today_str}_{batch_stamp}"
             )
     
-            if st.button("Submit Attendance Register", use_container_width=True, key="submit_att_btn"):
+            if st.button("Submit Attendance Register", use_container_width=True, key=f"submit_att_btn_{today_str}_{batch_stamp}"):
                 entries = [
                     {
                         "student_id": s["id"],
