@@ -585,7 +585,14 @@ def _ensure_multitenancy_columns(conn):
             conn.execute(_idx)
         except Exception:
             pass
-def _migrate_local_file_into_turso_if_needed(turso_conn):
+for col_name, col_def in [
+        ("billing_provider", "TEXT"),
+        ("provider_subscription_id", "TEXT"),
+        ("plan_status", "TEXT DEFAULT 'active'"),
+        ("plan_expires_at", "TEXT"),
+    ]:
+        _ensure_column(conn, "institutes", col_name, col_def)
+        def _migrate_local_file_into_turso_if_needed(turso_conn):
     if not os.path.exists(DB_PATH):
         return
     try:
@@ -1054,15 +1061,30 @@ def can_add_student(conn, institute_id: int):
     inst = get_institute(conn, institute_id)
     if not inst:
         return False, "Institute not found."
-    plan = inst.get("plan", "Free")
-    if plan == "Premium":
+    plan = (inst.get("plan") or "Free").strip()
+    status = (inst.get("plan_status") or "active").strip().lower()
+    expires_raw = inst.get("plan_expires_at")
+
+    is_active_premium = plan == "Premium" and status in {"active", "grace"}
+    if is_active_premium and expires_raw:
+        try:
+            expires_dt = datetime.datetime.fromisoformat(str(expires_raw).replace("Z", "+00:00"))
+            if expires_dt.tzinfo is None:
+                expires_dt = expires_dt.replace(tzinfo=datetime.timezone.utc)
+            if expires_dt < datetime.datetime.now(datetime.timezone.utc):
+                is_active_premium = False
+        except ValueError:
+            is_active_premium = False
+
+    if is_active_premium:
         return True, None
+
     limit = inst.get("student_limit") or FREE_STUDENT_LIMIT
     current = count_students(conn, institute_id)
     if current >= limit:
         return False, (
-            f"You've reached the Free plan limit of {limit} students. "
-            f"Upgrade your institute to Premium to add more."
+            f"Your institute is on the Free plan limit ({limit} students). "
+            f"Renew or upgrade to Premium to add more."
         )
     return True, None
 
