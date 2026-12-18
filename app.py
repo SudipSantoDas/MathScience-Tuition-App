@@ -585,13 +585,13 @@ def _ensure_multitenancy_columns(conn):
             conn.execute(_idx)
         except Exception:
             pass
-for col_name, col_def in [
-        ("billing_provider", "TEXT"),
-        ("provider_subscription_id", "TEXT"),
-        ("plan_status", "TEXT DEFAULT 'active'"),
-        ("plan_expires_at", "TEXT"),
-    ]:
-        _ensure_column(conn, "institutes", col_name, col_def)
+    for col_name, col_def in [
+            ("billing_provider", "TEXT"),
+            ("provider_subscription_id", "TEXT"),
+            ("plan_status", "TEXT DEFAULT 'active'"),
+            ("plan_expires_at", "TEXT"),
+        ]:
+            _ensure_column(conn, "institutes", col_name, col_def)
 def _migrate_local_file_into_turso_if_needed(turso_conn):
     if not os.path.exists(DB_PATH):
         return
