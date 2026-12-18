@@ -533,6 +533,14 @@ def _create_schema(conn):
         conn.commit()
     elif hasattr(conn, "_raw") and hasattr(conn._raw, "commit"):
         conn._raw.commit()
+        for _idx in [
+        "CREATE INDEX IF NOT EXISTS idx_audit_inst ON audit_log(institute_id)",
+        "CREATE INDEX IF NOT EXISTS idx_payment_links_inst ON premium_payment_links(institute_id)",
+    ]:
+        try:
+            conn.execute(_idx)
+        except Exception:
+            pass
     ensure_institute_locale_columns(conn)
 def _ensure_column(conn, table: str, column: str, coltype: str):
     try:
@@ -565,7 +573,18 @@ def _ensure_multitenancy_columns(conn):
     _ensure_column(conn, "notices", "institute_id", "INTEGER")
     _ensure_column(conn, "notices", "target_grade", "TEXT")
     _ensure_column(conn, "students", "is_deleted", "INTEGER DEFAULT 0")
-
+    for _idx in [
+        "CREATE INDEX IF NOT EXISTS idx_users_inst ON users(institute_id)",
+        "CREATE INDEX IF NOT EXISTS idx_students_inst ON students(institute_id)",
+        "CREATE INDEX IF NOT EXISTS idx_classrooms_inst ON classrooms(institute_id)",
+        "CREATE INDEX IF NOT EXISTS idx_attendance_inst_date ON attendance(institute_id, date)",
+        "CREATE INDEX IF NOT EXISTS idx_fin_inst_date ON financial_records(institute_id, date)",
+        "CREATE INDEX IF NOT EXISTS idx_notices_inst ON notices(institute_id)",
+    ]:
+        try:
+            conn.execute(_idx)
+        except Exception:
+            pass
 def _migrate_local_file_into_turso_if_needed(turso_conn):
     if not os.path.exists(DB_PATH):
         return
