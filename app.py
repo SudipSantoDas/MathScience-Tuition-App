@@ -592,15 +592,15 @@ for col_name, col_def in [
         ("plan_expires_at", "TEXT"),
     ]:
         _ensure_column(conn, "institutes", col_name, col_def)
-        def _migrate_local_file_into_turso_if_needed(turso_conn):
-    if not os.path.exists(DB_PATH):
-        return
-    try:
-        existing = turso_conn.execute("SELECT COUNT(*) FROM institutes").fetchone()
-        if existing and existing[0] > 0:
+    def _migrate_local_file_into_turso_if_needed(turso_conn):
+        if not os.path.exists(DB_PATH):
             return
-    except Exception:
-        pass
+        try:
+            existing = turso_conn.execute("SELECT COUNT(*) FROM institutes").fetchone()
+            if existing and existing[0] > 0:
+                return
+        except Exception:
+            pass
     try:
         local = sqlite3.connect(DB_PATH)
         local.row_factory = sqlite3.Row
