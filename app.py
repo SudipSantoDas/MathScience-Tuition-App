@@ -1,3 +1,5 @@
+from __future__ import annotations
+
 import streamlit as st
 import streamlit.components.v1 as components
 import sqlite3
@@ -23,59 +25,68 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="expanded"
 )
-@st.cache_data(ttl=3600)
-def fetch_mathscience_posts(limit=5):
-  url = f"https://mathscience.in/wp-json/wp/v2/posts?per_page={limit}&_fields=title,excerpt,link"
-  try:
+@st.cache_data(ttl=3600, show_spinner=False)
+def _fetch_mathscience_posts_cached(limit=5):
+    # Raises on failure so a failed request is NOT cached for an hour.
+    url = f"https://mathscience.in/wp-json/wp/v2/posts?per_page={int(limit)}&_fields=title,excerpt,link"
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
     with urllib.request.urlopen(req, timeout=6) as resp:
-      data = json.loads(resp.read().decode("utf-8"))
+        data = json.loads(resp.read().decode("utf-8"))
     posts = []
     for item in data:
-      title = html.unescape(item.get("title", {}).get("rendered", ""))
-      raw_excerpt = item.get("excerpt", {}).get("rendered", "")
-      no_style = re.sub(
-          r"<style.*?>.*?</style>", "", raw_excerpt, flags=re.DOTALL
-      )
-      clean_excerpt = html.unescape(re.sub(r"<[^>]+>", "", no_style)).strip()
-      clean_excerpt = re.sub(r"\s+", " ", clean_excerpt)
-      if not clean_excerpt or clean_excerpt.startswith("."):
-        clean_excerpt = (
-            "Read complete step-by-step study notes and exam guides on"
-            " MathScience.in."
-        )
-      elif len(clean_excerpt) > 130:
-        clean_excerpt = clean_excerpt[:130].rsplit(" ", 1)[0] + "..."
-      posts.append({
-          "title": title,
-          "excerpt": clean_excerpt,
-          "link": item.get("link", "https://mathscience.in"),
-      })
+        title = html.unescape((item.get("title") or {}).get("rendered", ""))
+        raw_excerpt = (item.get("excerpt") or {}).get("rendered", "")
+        no_style = re.sub(r"<style.*?>.*?</style>", "", raw_excerpt, flags=re.DOTALL)
+        clean_excerpt = html.unescape(re.sub(r"<[^>]+>", "", no_style)).strip()
+        clean_excerpt = re.sub(r"\s+", " ", clean_excerpt)
+        if not clean_excerpt or clean_excerpt.startswith("."):
+            clean_excerpt = (
+                "Read complete step-by-step study notes and exam guides on"
+                " MathScience.in."
+            )
+        elif len(clean_excerpt) > 130:
+            clean_excerpt = clean_excerpt[:130].rsplit(" ", 1)[0] + "..."
+        posts.append({
+            "title": title,
+            "excerpt": clean_excerpt,
+            "link": item.get("link") or "https://mathscience.in",
+        })
+    if not posts:
+        raise ValueError("No posts returned")
     return posts
-  except Exception:
-    return []
+
+def fetch_mathscience_posts(limit=5):
+    try:
+        return _fetch_mathscience_posts_cached(limit)
+    except Exception:
+        return []
+
 def render_mathscience_resources(limit=5):
-  st.markdown("### 📚 Free Study Notes & Exam Guides")
-  posts = fetch_mathscience_posts(limit=limit)
-  if not posts:
-    st.markdown(
-        '<a href="https://mathscience.in" target="_blank"'
-        ' rel="noopener noreferrer" style="color:#38bdf8; font-weight:600;">'
-        'Explore Free Study Notes on MathScience.in ↗</a>',
-        unsafe_allow_html=True,
-    )
-    return
-  for post in posts:
-    st.markdown(
-        f"""
-        <div style="background:#111827; border:1px solid rgba(56,189,248,0.25); border-radius:12px; padding:14px; margin-bottom:10px;">
-            <div style="color:#f8fafc; font-weight:700; font-size:15px; margin-bottom:6px;">{post['title']}</div>
-            <div style="color:#94a3b8; font-size:13px; margin-bottom:10px;">{post['excerpt']}</div>
-            <a href="{post['link']}" target="_blank" rel="noopener noreferrer" style="color:#38bdf8; font-weight:600; font-size:13px; text-decoration:none;">Open Guide on MathScience.in ↗</a>
-        </div>
-        """,
-        unsafe_allow_html=True,
-    )
+    st.markdown("### 📚 Free Study Notes & Exam Guides")
+    posts = fetch_mathscience_posts(limit=limit)
+    if not posts:
+        st.markdown(
+            '<a href="https://mathscience.in" target="_blank"'
+            ' rel="noopener noreferrer" style="color:#38bdf8; font-weight:600;">'
+            'Explore Free Study Notes on MathScience.in ↗</a>',
+            unsafe_allow_html=True,
+        )
+        return
+    for post in posts:
+        link = str(post["link"])
+        if not link.startswith(("https://", "http://")):
+            link = "https://mathscience.in"
+        st.markdown(
+            f"""
+            <div style="background:#111827; border:1px solid rgba(56,189,248,0.25); border-radius:12px; padding:14px; margin-bottom:10px;">
+                <div style="color:#f8fafc; font-weight:700; font-size:15px; margin-bottom:6px;">{esc(post['title'])}</div>
+                <div style="color:#94a3b8; font-size:13px; margin-bottom:10px;">{esc(post['excerpt'])}</div>
+                <a href="{esc(link)}" target="_blank" rel="noopener noreferrer" style="color:#38bdf8; font-weight:600; font-size:13px; text-decoration:none;">Open Guide on MathScience.in ↗</a>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
 DB_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "academy.db")
 
 # Free-tier student cap. Institutes above this need to be flipped to Premium
@@ -113,6 +124,10 @@ def ensure_institute_locale_columns(conn):
                 conn.execute(f"ALTER TABLE institutes ADD COLUMN {col_name} {col_def}")
             except Exception:
                 pass
+    try:
+        conn.commit()
+    except Exception:
+        pass
 
 def get_institute_locale(conn, institute_id):
     defaults = {
@@ -127,10 +142,10 @@ def get_institute_locale(conn, institute_id):
             """
             SELECT currency_code, currency_symbol, group_label
             FROM institutes
-            WHERE id = ? OR institute_id = ?
+            WHERE id = ?
             LIMIT 1
             """,
-            (institute_id, institute_id),
+            (institute_id,),
         ).fetchone()
         if row:
             code = row[0] if isinstance(row, (tuple, list)) else row["currency_code"]
@@ -144,10 +159,6 @@ def get_institute_locale(conn, institute_id):
     except Exception:
         pass
     return defaults
-    try:
-        conn.commit()
-    except Exception:
-        pass
 # Super Admin (platform owner) credentials — only used the very first time the
 # app runs against a brand-new database, to seed the account. Set these as
 # environment variables on Streamlit Cloud (Settings -> Secrets) BEFORE first
@@ -175,7 +186,10 @@ MIN_PASSWORD_LENGTH = 8
 # ----------------------------------------------------
 RAZORPAY_KEY_ID = _get_secret_or_env("RAZORPAY_KEY_ID", "")
 RAZORPAY_KEY_SECRET = _get_secret_or_env("RAZORPAY_KEY_SECRET", "")
-PREMIUM_UPGRADE_AMOUNT_INR = int(_get_secret_or_env("PREMIUM_UPGRADE_AMOUNT_INR", "99"))
+try:
+    PREMIUM_UPGRADE_AMOUNT_INR = int(_get_secret_or_env("PREMIUM_UPGRADE_AMOUNT_INR", "99"))
+except (ValueError, TypeError):
+    PREMIUM_UPGRADE_AMOUNT_INR = 99
 
 def razorpay_configured() -> bool:
     return bool(RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET)
@@ -255,6 +269,15 @@ class _CompatCursor:
     def fetchall(self):
         return [self._wrap(r) for r in self._raw.fetchall()]
 
+_SQL_LEVEL_ERROR_MARKERS = (
+    "constraint", "unique", "syntax error", "no such table", "no such column",
+    "has no column", "datatype mismatch", "not null",
+)
+
+def _is_sql_level_error(exc) -> bool:
+    msg = str(exc).lower()
+    return any(m in msg for m in _SQL_LEVEL_ERROR_MARKERS)
+
 class _TursoConnWrapper:
     def __init__(self, raw_conn, url=None, auth_token=None):
         self._raw = raw_conn
@@ -287,7 +310,9 @@ class _TursoConnWrapper:
         def _run_with_reconnect(op):
             try:
                 return op(self._raw)
-            except Exception:
+            except Exception as exc:
+                if _is_sql_level_error(exc):
+                    raise
                 self._reconnect()
                 return op(self._raw)
 
@@ -295,7 +320,9 @@ class _TursoConnWrapper:
         if has_q and len(bound) > 0:
             try:
                 cur = _run_with_reconnect(lambda raw: raw.execute(sql_str, bound))
-            except Exception:
+            except Exception as exc:
+                if _is_sql_level_error(exc):
+                    raise
                 cur = _run_with_reconnect(lambda raw: raw.execute(sql_str, tuple(bound)))
         else:
             cur = _run_with_reconnect(lambda raw: raw.execute(sql_str))
@@ -306,7 +333,9 @@ class _TursoConnWrapper:
         for params in seq_of_params:
             try:
                 self._raw.execute(sql, params)
-            except Exception:
+            except Exception as exc:
+                if _is_sql_level_error(exc):
+                    raise
                 self._reconnect()
                 self._raw.execute(sql, params)
 
@@ -405,6 +434,8 @@ def get_connection():
 
     try:
         conn.execute("SELECT 1").fetchone()
+    except (KeyboardInterrupt, SystemExit):
+        raise
     except BaseException:
         # Discard stale/panicked connection and create a fresh one once
         holder["conn"] = None
@@ -897,7 +928,7 @@ def seed_demo_institute(conn) -> int:
         (demo_name, "Free", FREE_STUDENT_LIMIT, datetime.date.today().strftime("%Y-%m-%d")),
     )
     conn.commit()
-    inst_id = int(cur.lastrowid)
+    inst_id = int(_last_insert_id(conn))
 
     sample_students = [
         ("DEMO-S01", "Aarav Sharma", "Class 9", "Science & Maths", 800, "parent.aarav@example.com", "Paid"),
@@ -980,6 +1011,12 @@ def get_or_create_premium_payment_link(conn, institute_id: int, institute_name: 
     }
 
 def refresh_premium_payment_link_status(conn, institute_id: int, link_id: str, actor_email: str) -> str:
+    owned = conn.execute(
+        "SELECT 1 FROM premium_payment_links WHERE link_id=? AND institute_id=?",
+        (link_id, institute_id),
+    ).fetchone()
+    if not owned:
+        raise RuntimeError("That payment link does not belong to this academy.")
     result = _razorpay_request("GET", f"/payment_links/{link_id}")
     status = result.get("status", "created")
     conn.execute("UPDATE premium_payment_links SET status=? WHERE link_id=?", (status, link_id))
@@ -1278,24 +1315,34 @@ def filter_students(students: list[dict], query: str) -> list[dict]:
 def rows_to_csv_bytes(rows: list[dict]) -> bytes:
     if not rows:
         return b""
+    def _csv_safe(v):
+        if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r"):
+            return "'" + v
+        return v
+
+    fieldnames = []
+    for r in rows:
+        for k in r.keys():
+            if k not in fieldnames:
+                fieldnames.append(k)
     buf = io.StringIO()
-    writer = csv.DictWriter(buf, fieldnames=list(rows[0].keys()))
+    writer = csv.DictWriter(buf, fieldnames=fieldnames, extrasaction="ignore")
     writer.writeheader()
-    writer.writerows(rows)
+    writer.writerows([{k: _csv_safe(v) for k, v in r.items()} for r in rows])
     return buf.getvalue().encode("utf-8")
 
 def esc(value) -> str:
     if value is None:
         return ""
     return html.escape(str(value), quote=True)
-def whatsapp_fee_link(student: dict, institute_name: str) -> str:
+def whatsapp_fee_link(student: dict, institute_name: str, currency_symbol: str = "₹") -> str:
     import urllib.parse
     name = student.get("name", "your ward")
     fee = int(student.get("fee", 0) or 0)
     grade = student.get("grade", "")
     msg = (
         f"Hello, gentle reminder from *{institute_name}* that the tuition fee of "
-        f"*₹{fee:,}* for *{name}* ({grade}) is currently pending. Please share once paid. Thank you!"
+        f"*{currency_symbol}{fee:,}* for *{name}* ({grade}) is currently pending. Please share once paid. Thank you!"
     )
     return "https://wa.me/?text=" + urllib.parse.quote(msg)
 # 6. MASTER HIGH-CONTRAST CSS STYLING
@@ -2023,7 +2070,7 @@ def show_landing_page():
         <div style="display: flex; justify-content: space-around; align-items: center; gap: 12px; padding-top: 14px; border-top: 1px solid rgba(255, 255, 255, 0.08); max-width: 560px; margin: 0 auto;">
             <div style="min-width: 0;">
                 <div style="font-size: clamp(14px, 3.8vw, 18px); font-weight: 800; color: #ffffff; white-space: nowrap;">₹0 Free</div>
-                <div style="font-size: clamp(10.5px, 2.7vw, 12px); color: #a1a1aa;">Up to 15 Students</div>
+                <div style="font-size: clamp(10.5px, 2.7vw, 12px); color: #a1a1aa;">Up to {FREE_STUDENT_LIMIT} Students</div>
             </div>
             <div style="min-width: 0;">
                 <div style="font-size: clamp(14px, 3.8vw, 18px); font-weight: 800; color: #ffffff; white-space: nowrap;">60 Secs</div>
@@ -2040,7 +2087,7 @@ def show_landing_page():
     with cta2:
         b1, b2, b3 = st.columns(3)
         with b1:
-            if st.button("🚀 Start Free (15 Students)", type="primary", use_container_width=True, key="hero_cta_signup"):
+            if st.button(f"🚀 Start Free ({FREE_STUDENT_LIMIT} Students)", type="primary", use_container_width=True, key="hero_cta_signup"):
                 st.session_state.show_auth_portal = True
                 st.rerun()
         with b2:
@@ -2283,6 +2330,7 @@ def show_login():
 def show_teacher_dashboard():
     institute_id = st.session_state.get("institute_id")
     refresh_institute_session(institute_id)
+    locale = get_institute_locale(conn, institute_id)
     render_admin_quick_nav("Teacher")
     render_header("Tuition Operations Console", "Teacher Desk • Operations Console")
 
@@ -2298,7 +2346,7 @@ def show_teacher_dashboard():
             with r_col3:
                 r_batch = st.text_input("Batch / Section", placeholder="e.g., Batch A, Room 102, Weekend")
             with r_col4:
-                r_fee = st.number_input("Standard Monthly Fee (₹)", min_value=0, value=2500, step=100)
+                r_fee = st.number_input(f"Standard Monthly Fee ({locale['currency_symbol']})", min_value=0, value=2500, step=100)
 
             if st.form_submit_button("Save Classroom", use_container_width=True):
                 if r_title.strip() and r_subj.strip():
@@ -2341,105 +2389,104 @@ def show_teacher_dashboard():
     ])
 
     all_students = list_students(conn, institute_id)
-    locale = get_institute_locale(conn, institute_id)
     st.caption(f"Currency: **{locale['currency_code']} ({locale['currency_symbol']})** · Group Label: **{locale['group_label']}**")
     
     with tab_students:
-            st.subheader("Academy Student Roster")
-    
-            roster_search = st.text_input(
-                " 🔍 Search roster", placeholder=f"Search by name, ID, {locale['group_label'].lower()}, subject, or parent email...",
-                key="teacher_roster_search"
-            )
-            displayed_students = filter_students(all_students, roster_search)
-    
-            if all_students:
-                if roster_search and not displayed_students:
-                    st.warning("No students match that search.")
-                elif displayed_students:
-                    st.dataframe(displayed_students, use_container_width=True, hide_index=True)
-                    st.download_button(
-                        "⬇️ Export Roster (CSV)", rows_to_csv_bytes(displayed_students),
-                        file_name="roster.csv", mime="text/csv", key="teacher_export_roster"
-                    )
-            else:
-                st.info("No students added yet. Use the form below to register your first student.")
-    
-            with st.expander("➕ Add New Student to Roster", expanded=False):
-                with st.form("new_student_form", clear_on_submit=True):
-                    stu_name = st.text_input("Full Name", placeholder="e.g., Aarav Sharma")
-    
-                    default_grade = active_room["title"] if active_room else ""
-                    default_subject = active_room["subject"] if active_room else ""
-                    default_fee = int(active_room["fee"]) if active_room else 2500
-    
-                    stu_grade = st.text_input("Grade / Batch / Room", value=default_grade, placeholder="e.g., Class 11 Physics")
-                    stu_subject = st.text_input("Assigned Subject", value=default_subject, placeholder="e.g., Physics")
-                    stu_fee = st.number_input("Monthly Fee Amount (₹)", min_value=0, value=default_fee, step=100)
-                    stu_parent_email = st.text_input(
-                        "Parent Email (optional)",
-                        placeholder="parent@example.com",
-                        help="Links this student to a parent account so only that family can see their fees, attendance and notices."
-                    )
-    
-                    if st.form_submit_button("Save Student to Records", use_container_width=True):
-                        if stu_name.strip():
-                            allowed, limit_msg = can_add_student(conn, institute_id)
-                            if not allowed:
-                                st.error(limit_msg)
-                            else:
-                                st.toast("Saving student…", icon="⏳")
-                                with st.spinner("Saving student…"):
-                                    add_student(
-                                        conn,
-                                        institute_id,
-                                        stu_name.strip(),
-                                        stu_grade.strip() or "General",
-                                        stu_subject.strip() or "General",
-                                        stu_fee,
-                                        stu_parent_email.strip().lower() or None,
-                                    )
-                                st.success(f"Added {stu_name.strip()} successfully!")
-                                st.rerun()
+        st.subheader("Academy Student Roster")
+
+        roster_search = st.text_input(
+            " 🔍 Search roster", placeholder=f"Search by name, ID, {locale['group_label'].lower()}, subject, or parent email...",
+            key="teacher_roster_search"
+        )
+        displayed_students = filter_students(all_students, roster_search)
+
+        if all_students:
+            if roster_search and not displayed_students:
+                st.warning("No students match that search.")
+            elif displayed_students:
+                st.dataframe(displayed_students, use_container_width=True, hide_index=True)
+                st.download_button(
+                    "⬇️ Export Roster (CSV)", rows_to_csv_bytes(displayed_students),
+                    file_name="roster.csv", mime="text/csv", key="teacher_export_roster"
+                )
+        else:
+            st.info("No students added yet. Use the form below to register your first student.")
+
+        with st.expander("➕ Add New Student to Roster", expanded=False):
+            with st.form("new_student_form", clear_on_submit=True):
+                stu_name = st.text_input("Full Name", placeholder="e.g., Aarav Sharma")
+
+                default_grade = active_room["title"] if active_room else ""
+                default_subject = active_room["subject"] if active_room else ""
+                default_fee = int(active_room["fee"]) if active_room else 2500
+
+                stu_grade = st.text_input("Grade / Batch / Room", value=default_grade, placeholder="e.g., Class 11 Physics")
+                stu_subject = st.text_input("Assigned Subject", value=default_subject, placeholder="e.g., Physics")
+                stu_fee = st.number_input(f"Monthly Fee Amount ({locale['currency_symbol']})", min_value=0, value=default_fee, step=100)
+                stu_parent_email = st.text_input(
+                    "Parent Email (optional)",
+                    placeholder="parent@example.com",
+                    help="Links this student to a parent account so only that family can see their fees, attendance and notices."
+                )
+
+                if st.form_submit_button("Save Student to Records", use_container_width=True):
+                    if stu_name.strip():
+                        allowed, limit_msg = can_add_student(conn, institute_id)
+                        if not allowed:
+                            st.error(limit_msg)
                         else:
-                            st.warning("Please enter student name.")
-    
-            with st.expander("📥 Bulk Import Students (CSV)", expanded=False):
-                render_csv_import_widget(institute_id, key_prefix="teacher")
-    
-            with st.expander("🔗 Link / Update Parent Email", expanded=False):
-                if all_students:
-                    link_options = [f"{s['name']} ({s['id']})" for s in all_students]
-                    link_choice = st.selectbox("Select Student", link_options, key="link_parent_select")
-                    chosen = all_students[link_options.index(link_choice)]
-                    st.caption(f"Currently linked to: **{chosen.get('parent_email') or 'no parent account'}**")
-                    new_parent_email = st.text_input(
-                        "New Parent Email (leave blank to unlink)",
-                        value=chosen.get("parent_email") or "",
-                        key="new_parent_email_input"
-                    )
-                    if st.button("Update Link", use_container_width=True, key="update_parent_link_btn"):
-                        st.toast("Updating…", icon="⏳")
-                        with st.spinner("Updating…"):
-                            update_student_parent_email(conn, institute_id, chosen["id"], new_parent_email.strip().lower() or None)
-                        st.success("Parent link updated.")
-                        st.rerun()
-                else:
-                    st.write("No students available yet.")
-    
-            with st.expander("🗑️ Delete Student from Roster", expanded=False):
-                if all_students:
-                    student_options = [f"{s['name']} ({s['id']})" for s in all_students]
-                    del_choice = st.selectbox("Select Student to Remove", student_options, key="del_stu_select")
-                    if st.button("Confirm Delete", type="primary", use_container_width=True):
-                        chosen_id = del_choice.split("(")[-1].replace(")", "").strip()
-                        st.toast("Removing student…", icon="⏳")
-                        with st.spinner("Removing student…"):
-                            delete_student(conn, institute_id, chosen_id, actor_email=st.session_state.get("user_email", ""))
-                        st.success("Student removed.")
-                        st.rerun()
-                else:
-                    st.write("No students available to remove.")
+                            st.toast("Saving student…", icon="⏳")
+                            with st.spinner("Saving student…"):
+                                add_student(
+                                    conn,
+                                    institute_id,
+                                    stu_name.strip(),
+                                    stu_grade.strip() or "General",
+                                    stu_subject.strip() or "General",
+                                    stu_fee,
+                                    stu_parent_email.strip().lower() or None,
+                                )
+                            st.success(f"Added {stu_name.strip()} successfully!")
+                            st.rerun()
+                    else:
+                        st.warning("Please enter student name.")
+
+        with st.expander("📥 Bulk Import Students (CSV)", expanded=False):
+            render_csv_import_widget(institute_id, key_prefix="teacher")
+
+        with st.expander("🔗 Link / Update Parent Email", expanded=False):
+            if all_students:
+                link_options = [f"{s['name']} ({s['id']})" for s in all_students]
+                link_choice = st.selectbox("Select Student", link_options, key="link_parent_select")
+                chosen = all_students[link_options.index(link_choice)]
+                st.caption(f"Currently linked to: **{chosen.get('parent_email') or 'no parent account'}**")
+                new_parent_email = st.text_input(
+                    "New Parent Email (leave blank to unlink)",
+                    value=chosen.get("parent_email") or "",
+                    key="new_parent_email_input"
+                )
+                if st.button("Update Link", use_container_width=True, key="update_parent_link_btn"):
+                    st.toast("Updating…", icon="⏳")
+                    with st.spinner("Updating…"):
+                        update_student_parent_email(conn, institute_id, chosen["id"], new_parent_email.strip().lower() or None)
+                    st.success("Parent link updated.")
+                    st.rerun()
+            else:
+                st.write("No students available yet.")
+
+        with st.expander("🗑️ Delete Student from Roster", expanded=False):
+            if all_students:
+                student_options = [f"{s['name']} ({s['id']})" for s in all_students]
+                del_choice = st.selectbox("Select Student to Remove", student_options, key="del_stu_select")
+                if st.button("Confirm Delete", type="primary", use_container_width=True, key="teacher_del_stu_btn"):
+                    chosen_id = del_choice.split("(")[-1].replace(")", "").strip()
+                    st.toast("Removing student…", icon="⏳")
+                    with st.spinner("Removing student…"):
+                        delete_student(conn, institute_id, chosen_id, actor_email=st.session_state.get("user_email", ""))
+                    st.success("Student removed.")
+                    st.rerun()
+            else:
+                st.write("No students available to remove.")
     
     with tab_attendance:
         st.subheader("Daily Attendance Register")
@@ -2473,11 +2520,13 @@ def show_teacher_dashboard():
         with col_a:
             if st.button("✅ Mark All Present", use_container_width=True, key="mark_all_btn"):
                 st.toast("Marking everyone present…", icon="✅")
+                st.session_state.att_override = {"date": today_str, "value": True}
                 st.session_state.att_mark_default = True
                 st.session_state.att_batch_stamp = st.session_state.get("att_batch_stamp", 0) + 1
         with col_b:
             if st.button("⭕ Clear All", use_container_width=True, key="clear_all_btn"):
                 st.toast("Clearing all…", icon="⭕")
+                st.session_state.att_override = {"date": today_str, "value": False}
                 st.session_state.att_mark_default = False
                 st.session_state.att_batch_stamp = st.session_state.get("att_batch_stamp", 0) + 1
     
@@ -2490,7 +2539,11 @@ def show_teacher_dashboard():
         for s in active_roster:
             s_id = s["id"]
             default_checked = existing_for_date.get(s_id, None)
-            default_checked = (default_checked == "Present") if default_checked is not None else st.session_state.att_mark_default
+            override = st.session_state.get("att_override")
+            if override and override.get("date") == today_str:
+                default_checked = override["value"]
+            else:
+                default_checked = (default_checked == "Present") if default_checked is not None else st.session_state.att_mark_default
             attendance_status[s_id] = st.checkbox(
                 f"{s['name']} — {s['grade']} ({s.get('subject', 'General')})",
                 value=default_checked,
@@ -2509,143 +2562,141 @@ def show_teacher_dashboard():
             st.toast("Saving attendance…", icon="⏳")
             with st.spinner("Saving attendance…"):
                 save_attendance(conn, institute_id, today_str, entries)
+            st.session_state.pop("att_override", None)
             present_count = sum(1 for e in entries if e["status"] == "Present")
             st.success(f"Attendance recorded for {today_str}! Present: {present_count} | Absent: {len(entries) - present_count}")
 
-        with tab_financial:
-            st.subheader("Tuition Fee Management")
-    
-            if all_students:
-                payment_statuses = get_payment_statuses_bulk(conn, institute_id)
-                total_expected = sum(s.get("fee", 0) for s in all_students)
-                total_collected = sum(
-                    s.get("fee", 0) for s in all_students if payment_statuses.get(s["id"], "Unpaid") == "Paid"
-                )
-                total_due = total_expected - total_collected
-    
-                col_rev1, col_rev2 = st.columns(2)
-                with col_rev1:
-                    st.metric("Total Collected", f"{locale['currency_symbol']}{total_collected:,}")
-                with col_rev2:
-                    st.metric("Pending / Due", f"{locale['currency_symbol']}{total_due:,}")
-    
-                st.write("---")
-                st.markdown("### Update Student Payment Status")
-    
-                with st.form("fee_status_form"):
-                    new_statuses = {}
-                    for student in all_students:
-                        s_id = student["id"]
-                        current_val = payment_statuses.get(s_id, "Unpaid")
-    
-                        f_col1, f_col2 = st.columns([3, 2])
-                        with f_col1:
-                            badge = "🟢 Paid" if current_val == "Paid" else "🔴 Unpaid"
-                            st.markdown(
-                                f"**{esc(student['name'])}** ({esc(student['grade'])})<br>"
-                                f"<span style='color:#94a3b8;'>Fee: {locale['currency_symbol']}{student['fee']:,} • Status: {badge}</span>",
-                                unsafe_allow_html=True
-                            )
-                        with f_col2:
-                            new_statuses[s_id] = st.selectbox(
-                                "Status",
-                                options=["Unpaid", "Paid"],
-                                index=1 if current_val == "Paid" else 0,
-                                key=f"select_fee_{s_id}",
-                                label_visibility="collapsed"
-                            )
-    
-                    st.write("")
-                    submit_fee_update = st.form_submit_button("💾 Save Payment Statuses", use_container_width=True, type="primary")
-    
-                    if submit_fee_update:
-                        st.toast("Saving payment statuses…", icon="⏳")
-                        with st.spinner("Saving payment statuses…"):
-                            for sid, stat in new_statuses.items():
-                                set_payment_status(conn, institute_id, sid, stat)
-                        st.success("Payment records updated!")
-                        st.rerun()
-    
-                st.write("---")
-    
-                unpaid_students = [s for s in all_students if payment_statuses.get(s["id"], "Unpaid") == "Unpaid"]
-                if unpaid_students:
-                            sample_wa_url = whatsapp_fee_link(
-                                unpaid_students[0],
-                                st.session_state.get("institute_name") or "MathScience Academy",
-                            )
-                            st.markdown(f"""
-                            <div style="background-color: rgba(239, 68, 68, 0.15); border: 1px solid #ef4444; border-radius: 10px; padding: 12px 16px;">
-                                <strong style="color: #ef4444; font-size: 15px;">⚠️ Pending Fee Reminders:</strong>
-                                <p style="color: #fecaca; font-size: 13px; margin: 4px 0 0 0;">
-                                    {len(unpaid_students)} student(s) have unpaid balances totaling <strong>₹{total_due:,}</strong>.
-                                </p>
-                                <a href="{esc(sample_wa_url)}" target="_blank" style="display:inline-block; margin-top:8px; color:#4ade80; font-weight:700; text-decoration:none;">📲 Open WhatsApp Fee Reminder Template →</a>
-                            </div>
-                            """, unsafe_allow_html=True)
-                else:
-                    st.success("🎉 All students have paid their dues for this cycle!")
-            else:
-                st.info("No students enrolled yet to track fees.")
-    
+    with tab_financial:
+        st.subheader("Tuition Fee Management")
+
+        if all_students:
+            payment_statuses = get_payment_statuses_bulk(conn, institute_id)
+            total_expected = sum((s.get("fee") or 0) for s in all_students)
+            total_collected = sum(
+                (s.get("fee") or 0) for s in all_students if payment_statuses.get(s["id"], "Unpaid") == "Paid"
+            )
+            total_due = total_expected - total_collected
+
+            col_rev1, col_rev2 = st.columns(2)
+            with col_rev1:
+                st.metric("Total Collected", f"{locale['currency_symbol']}{total_collected:,}")
+            with col_rev2:
+                st.metric("Pending / Due", f"{locale['currency_symbol']}{total_due:,}")
+
             st.write("---")
-            st.markdown("### Raw Transaction Ledger")
-            records = list_financial_records(conn, institute_id)
-            if records:
-                st.dataframe(records, use_container_width=True, hide_index=True)
-            else:
-                st.info("No transactions recorded yet.")
-    
-        with tab_notices:
-            st.subheader("📢 Academy Notice Board")
-    
-            registered_grades_for_notices = sorted(list(set(
-                s.get("grade", "").strip() for s in all_students if s.get("grade")
-            )))
-    
-            with st.expander("➕ Broadcast New Announcement", expanded=False):
-                with st.form("new_notice_form", clear_on_submit=True):
-                    n_title = st.text_input("Announcement Title", placeholder="e.g., Weekly Test Schedule / Holiday")
-                    n_body = st.text_area("Message / Details", placeholder="Write the announcement details here...")
-                    n_priority = st.selectbox("Priority Level", ["Normal", "Urgent", "Exam/Test"])
-                    n_target_grade = st.selectbox(
-                        "Send To",
-                        options=["All Classes"] + registered_grades_for_notices,
-                        help="Pick a specific class so only students (and their parents) in that class see it, or leave as All Classes."
-                    )
-    
-                    if st.form_submit_button("Publish Announcement", use_container_width=True):
-                        if n_title.strip() and n_body.strip():
-                            target = None if n_target_grade == "All Classes" else n_target_grade
-                            st.toast("Publishing notice…", icon="⏳")
-                            with st.spinner("Publishing notice…"):
-                                add_notice(conn, institute_id, n_title.strip(), n_body.strip(), n_priority, datetime.date.today().strftime("%d %b %Y"), target)
-                            st.success("Notice published successfully!")
-                            st.rerun()
-                        else:
-                            st.warning("Please provide both a title and details.")
-    
-            notices = list_notices(conn, institute_id)
-            if notices:
-                for notice in notices:
-                    border_color = "#ef4444" if notice["priority"] == "Urgent" else ("#f59e0b" if notice["priority"] == "Exam/Test" else "#38bdf8")
-                    target_label = notice.get("target_grade") or "All Classes"
-                    st.markdown(f"""
-                    <div style="background-color: #1e293b; border-left: 4px solid {border_color}; border-radius: 8px; padding: 12px 16px; margin: 10px 0;">
-                        <div style="display: flex; justify-content: space-between; align-items: center;">
-                            <strong style="color: #ffffff; font-size: 16px;">{esc(notice['title'])}</strong>
-                            <span style="color: #94a3b8; font-size: 12px;">{esc(notice['date'])}</span>
+            st.markdown("### Update Student Payment Status")
+
+            with st.form("fee_status_form"):
+                new_statuses = {}
+                for student in all_students:
+                    s_id = student["id"]
+                    current_val = payment_statuses.get(s_id, "Unpaid")
+
+                    f_col1, f_col2 = st.columns([3, 2])
+                    with f_col1:
+                        badge = "🟢 Paid" if current_val == "Paid" else "🔴 Unpaid"
+                        st.markdown(
+                            f"**{esc(student['name'])}** ({esc(student['grade'])})<br>"
+                            f"<span style='color:#94a3b8;'>Fee: {locale['currency_symbol']}{(student.get('fee') or 0):,} • Status: {badge}</span>",
+                            unsafe_allow_html=True
+                        )
+                    with f_col2:
+                        new_statuses[s_id] = st.selectbox(
+                            "Status",
+                            options=["Unpaid", "Paid"],
+                            index=1 if current_val == "Paid" else 0,
+                            key=f"select_fee_{s_id}",
+                            label_visibility="collapsed"
+                        )
+
+                st.write("")
+                submit_fee_update = st.form_submit_button("💾 Save Payment Statuses", use_container_width=True, type="primary")
+
+                if submit_fee_update:
+                    st.toast("Saving payment statuses…", icon="⏳")
+                    with st.spinner("Saving payment statuses…"):
+                        for sid, stat in new_statuses.items():
+                            set_payment_status(conn, institute_id, sid, stat)
+                    st.success("Payment records updated!")
+                    st.rerun()
+
+            st.write("---")
+
+            unpaid_students = [s for s in all_students if payment_statuses.get(s["id"], "Unpaid") == "Unpaid"]
+            if unpaid_students:
+                        sample_wa_url = whatsapp_fee_link(
+                            unpaid_students[0],
+                            st.session_state.get("institute_name") or "MathScience Academy",
+                                locale["currency_symbol"],
+                        )
+                        st.markdown(f"""
+                        <div style="background-color: rgba(239, 68, 68, 0.15); border: 1px solid #ef4444; border-radius: 10px; padding: 12px 16px;">
+                            <strong style="color: #ef4444; font-size: 15px;">⚠️ Pending Fee Reminders:</strong>
+                            <p style="color: #fecaca; font-size: 13px; margin: 4px 0 0 0;">
+                                {len(unpaid_students)} student(s) have unpaid balances totaling <strong>{esc(locale['currency_symbol'])}{total_due:,}</strong>.
+                            </p>
+                            <a href="{esc(sample_wa_url)}" target="_blank" style="display:inline-block; margin-top:8px; color:#4ade80; font-weight:700; text-decoration:none;">📲 Open WhatsApp Fee Reminder Template →</a>
                         </div>
-                        <p style="color: #cbd5e1; font-size: 14px; margin: 8px 0 0 0; line-height: 1.4;">{esc(notice['body'])}</p>
-                        <span style="display: inline-block; margin-top: 8px; background: rgba(56,189,248,0.15); color: #38bdf8; font-size: 11px; font-weight: 700; padding: 2px 10px; border-radius: 10px;">{esc(target_label)}</span>
-                    </div>
-                    """, unsafe_allow_html=True)
+                        """, unsafe_allow_html=True)
             else:
-                st.info("No notices posted yet. Use the form above to broadcast an update.")
-        st.divider()
-        render_mathscience_resources(limit=5)
-        if st.session_state.get("logged_in_role") == "Teacher":
-            logout_button("teacher_logout_btn")
+                st.success("🎉 All students have paid their dues for this cycle!")
+        else:
+            st.info("No students enrolled yet to track fees.")
+
+        st.write("---")
+        st.markdown("### Raw Transaction Ledger")
+        records = list_financial_records(conn, institute_id)
+        if records:
+            st.dataframe(records, use_container_width=True, hide_index=True)
+        else:
+            st.info("No transactions recorded yet.")
+    
+    with tab_notices:
+        st.subheader("📢 Academy Notice Board")
+
+        registered_grades_for_notices = sorted(list(set(
+            s.get("grade", "").strip() for s in all_students if s.get("grade")
+        )))
+
+        with st.expander("➕ Broadcast New Announcement", expanded=False):
+            with st.form("new_notice_form", clear_on_submit=True):
+                n_title = st.text_input("Announcement Title", placeholder="e.g., Weekly Test Schedule / Holiday")
+                n_body = st.text_area("Message / Details", placeholder="Write the announcement details here...")
+                n_priority = st.selectbox("Priority Level", ["Normal", "Urgent", "Exam/Test"])
+                n_target_grade = st.selectbox(
+                    "Send To",
+                    options=["All Classes"] + registered_grades_for_notices,
+                    help="Pick a specific class so only students (and their parents) in that class see it, or leave as All Classes."
+                )
+
+                if st.form_submit_button("Publish Announcement", use_container_width=True):
+                    if n_title.strip() and n_body.strip():
+                        target = None if n_target_grade == "All Classes" else n_target_grade
+                        st.toast("Publishing notice…", icon="⏳")
+                        with st.spinner("Publishing notice…"):
+                            add_notice(conn, institute_id, n_title.strip(), n_body.strip(), n_priority, datetime.date.today().strftime("%d %b %Y"), target)
+                        st.success("Notice published successfully!")
+                        st.rerun()
+                    else:
+                        st.warning("Please provide both a title and details.")
+
+        notices = list_notices(conn, institute_id)
+        if notices:
+            for notice in notices:
+                border_color = "#ef4444" if notice["priority"] == "Urgent" else ("#f59e0b" if notice["priority"] == "Exam/Test" else "#38bdf8")
+                target_label = notice.get("target_grade") or "All Classes"
+                st.markdown(f"""
+                <div style="background-color: #1e293b; border-left: 4px solid {border_color}; border-radius: 8px; padding: 12px 16px; margin: 10px 0;">
+                    <div style="display: flex; justify-content: space-between; align-items: center;">
+                        <strong style="color: #ffffff; font-size: 16px;">{esc(notice['title'])}</strong>
+                        <span style="color: #94a3b8; font-size: 12px;">{esc(notice['date'])}</span>
+                    </div>
+                    <p style="color: #cbd5e1; font-size: 14px; margin: 8px 0 0 0; line-height: 1.4;">{esc(notice['body'])}</p>
+                    <span style="display: inline-block; margin-top: 8px; background: rgba(56,189,248,0.15); color: #38bdf8; font-size: 11px; font-weight: 700; padding: 2px 10px; border-radius: 10px;">{esc(target_label)}</span>
+                </div>
+                """, unsafe_allow_html=True)
+        else:
+            st.info("No notices posted yet. Use the form above to broadcast an update.")
     with tab_settings:
         st.subheader("Institute Locale & Terminology")
 
@@ -2683,14 +2734,18 @@ def show_teacher_dashboard():
                 """
                 UPDATE institutes
                 SET currency_code = ?, currency_symbol = ?, group_label = ?
-                WHERE id = ? OR institute_id = ?
+                WHERE id = ?
                 """,
-                (new_code, new_symbol, selected_group_label, institute_id, institute_id),
+                (new_code, new_symbol, selected_group_label, institute_id),
             )
             if hasattr(conn, "commit"):
                 conn.commit()
             st.success("Locale settings updated!")
             st.rerun()    
+    st.divider()
+    render_mathscience_resources(limit=5)
+    if st.session_state.get("logged_in_role") == "Teacher":
+        logout_button("teacher_logout_btn")
         
       
 # ----------------------------------------------------
@@ -2699,6 +2754,7 @@ def show_teacher_dashboard():
 def render_child_card(child: dict, institute_id: int):
     child_id = child.get("id", "")
     child_name = child.get("name", "")
+    currency_symbol = get_institute_locale(conn, institute_id)["currency_symbol"]
 
     fee_status = get_payment_status(conn, institute_id, child_id)
     status_badge_color = "#4ade80" if fee_status == "Paid" else "#f87171"
@@ -2722,7 +2778,7 @@ def render_child_card(child: dict, institute_id: int):
             <span style="color: #94a3b8; font-size: 13px;">({present_days}/{total_days} sessions attended)</span>
         </p>
         <p style="color: #cbd5e1; margin: 10px 0; font-size: 15px;">
-            Monthly Tuition Fee: <strong style="color: #ffffff;">₹{child.get('fee', 2500):,}</strong>
+            Monthly Tuition Fee: <strong style="color: #ffffff;">{esc(currency_symbol)}{int(child.get('fee') or 0):,}</strong>
         </p>
         <p style="color: #cbd5e1; margin: 10px 0; font-size: 15px;">
             Fee Status: <strong style="color: {status_badge_color};">{fee_status}</strong>
@@ -2811,10 +2867,10 @@ def show_parent_dashboard():
         for child in my_children:
             render_child_card(child, institute_id)
 
+    st.divider()
+    render_mathscience_resources(limit=5)
     if st.session_state.get("logged_in_role") == "Parent":
         logout_button("parent_logout_btn")
-        st.divider()
-    render_mathscience_resources(limit=5)
 # ----------------------------------------------------
 # 11. VIEW: ADMIN DASHBOARD
 # ----------------------------------------------------
@@ -2822,6 +2878,8 @@ def show_admin_dashboard():
     institute_id = st.session_state.get("institute_id")
     refresh_institute_session(institute_id)
     institute_name = st.session_state.get("institute_name") or "Your Academy"
+    locale = get_institute_locale(conn, institute_id)
+    cur_sym = locale["currency_symbol"]
     render_header("Admin Master Console", f"{institute_name} • Executive Management")
 
     render_plan_banner(institute_id)
@@ -2843,17 +2901,17 @@ def show_admin_dashboard():
 
     all_students = list_students(conn, institute_id)
     enrolled_count = len(all_students)
-    total_rev = sum(s.get("fee", 0) for s in all_students)
+    total_rev = sum((s.get("fee") or 0) for s in all_students)
     admin_payment_statuses = get_payment_statuses_bulk(conn, institute_id)
-    total_collected = sum(s.get("fee", 0) for s in all_students if admin_payment_statuses.get(s["id"], "Unpaid") == "Paid")
+    total_collected = sum((s.get("fee") or 0) for s in all_students if admin_payment_statuses.get(s["id"], "Unpaid") == "Paid")
 
     m_col1, m_col2, m_col3 = st.columns(3)
     with m_col1:
         st.metric("Enrolled Students", enrolled_count)
     with m_col2:
-        st.metric("Expected Revenue", f"₹{total_rev:,}")
+        st.metric("Expected Revenue", f"{cur_sym}{total_rev:,}")
     with m_col3:
-        st.metric("Collected So Far", f"₹{total_collected:,}")
+        st.metric("Collected So Far", f"{cur_sym}{total_collected:,}")
 
     st.write("---")
     st.subheader("🧑‍🎓 Manage Students")
@@ -2881,7 +2939,7 @@ def show_admin_dashboard():
             a_name = st.text_input("Full Name", placeholder="e.g., Aarav Sharma")
             a_grade = st.text_input("Grade / Batch / Room", placeholder="e.g., Class 11 Physics")
             a_subject = st.text_input("Assigned Subject", placeholder="e.g., Physics")
-            a_fee = st.number_input("Monthly Fee Amount (₹)", min_value=0, value=2500, step=100)
+            a_fee = st.number_input(f"Monthly Fee Amount ({cur_sym})", min_value=0, value=2500, step=100)
             a_parent_email = st.text_input(
                 "Parent Email (optional)",
                 placeholder="parent@example.com",
@@ -2922,7 +2980,7 @@ def show_admin_dashboard():
                 e_name = st.text_input("Full Name", value=editing["name"])
                 e_grade = st.text_input("Grade / Batch / Room", value=editing.get("grade", ""))
                 e_subject = st.text_input("Assigned Subject", value=editing.get("subject", ""))
-                e_fee = st.number_input("Monthly Fee Amount (₹)", min_value=0, value=int(editing.get("fee", 0)), step=100)
+                e_fee = st.number_input(f"Monthly Fee Amount ({cur_sym})", min_value=0, value=int(editing.get("fee", 0)), step=100)
                 e_parent_email = st.text_input(
                     "Parent Email (leave blank to unlink)",
                     value=editing.get("parent_email") or ""
