@@ -2477,9 +2477,10 @@ def show_teacher_dashboard():
         with st.expander("🗑️ Delete Student from Roster", expanded=False):
             if all_students:
                 student_options = [f"{s['name']} ({s['id']})" for s in all_students]
-                del_choice = st.selectbox("Select Student to Remove", student_options, key="del_stu_select")
+                del_map = {f"{s['name']} ({s['id']})": s["id"] for s in all_students}
+                del_choice = st.selectbox("Select Student to Remove", list(del_map.keys()), key="del_stu_select")
                 if st.button("Confirm Delete", type="primary", use_container_width=True, key="teacher_del_stu_btn"):
-                    chosen_id = del_choice.split("(")[-1].replace(")", "").strip()
+                    chosen_id = del_map[del_choice]
                     st.toast("Removing student…", icon="⏳")
                     with st.spinner("Removing student…"):
                         delete_student(conn, institute_id, chosen_id, actor_email=st.session_state.get("user_email", ""))
@@ -2728,20 +2729,27 @@ def show_teacher_dashboard():
             key=f"teacher_group_select_{institute_id}",
         )
 
-        if st.button("Save Locale Settings", use_container_width=True, key=f"save_locale_{institute_id}"):
-            new_code, new_symbol = CURRENCY_OPTIONS[selected_curr_label]
-            conn.execute(
-                """
-                UPDATE institutes
-                SET currency_code = ?, currency_symbol = ?, group_label = ?
-                WHERE id = ?
-                """,
-                (new_code, new_symbol, selected_group_label, institute_id),
-            )
-            if hasattr(conn, "commit"):
-                conn.commit()
-            st.success("Locale settings updated!")
-            st.rerun()    
+        is_admin = (
+            st.session_state.get("logged_in_role") == "Admin"
+            and not st.session_state.get("is_super_admin")
+        )
+        if is_admin:
+            if st.button("Save Locale Settings", use_container_width=True, key=f"save_locale_{institute_id}"):
+                new_code, new_symbol = CURRENCY_OPTIONS[selected_curr_label]
+                conn.execute(
+                    """
+                    UPDATE institutes
+                    SET currency_code = ?, currency_symbol = ?, group_label = ?
+                    WHERE id = ?
+                    """,
+                    (new_code, new_symbol, selected_group_label, institute_id),
+                )
+                if hasattr(conn, "commit"):
+                    conn.commit()
+                st.success("Locale settings updated!")
+                st.rerun()
+        else:
+            st.info("Only the Academy Admin can change currency and group label settings.")
     st.divider()
     render_mathscience_resources(limit=5)
     if st.session_state.get("logged_in_role") == "Teacher":
@@ -2997,10 +3005,10 @@ def show_admin_dashboard():
 
     with st.expander("🗑️ Delete Student", expanded=False):
         if all_students:
-            del_options = [f"{s['name']} ({s['id']})" for s in all_students]
-            del_choice = st.selectbox("Select Student to Remove", del_options, key="admin_del_stu_select")
+            del_map = {f"{s['name']} ({s['id']})": s["id"] for s in all_students}
+            del_choice = st.selectbox("Select Student to Remove", list(del_map.keys()), key="admin_del_stu_select")
             if st.button("Confirm Delete", type="primary", use_container_width=True, key="admin_del_stu_btn"):
-                chosen_id = del_choice.split("(")[-1].replace(")", "").strip()
+                chosen_id = del_map[del_choice]
                 st.toast("Removing student…", icon="⏳")
                 with st.spinner("Removing student…"):
                     delete_student(conn, institute_id, chosen_id, actor_email=st.session_state.get("user_email", ""))
@@ -3211,9 +3219,12 @@ def show_super_admin_dashboard():
 
         if st.form_submit_button("Update Password", use_container_width=True):
             my_email = st.session_state.get("user_email", "")
-            if not verify_password(current_pw, conn.execute(
+            row = conn.execute(
                 "SELECT password_hash FROM users WHERE email=?", (my_email,)
-            ).fetchone()["password_hash"]):
+            ).fetchone()
+            if not row:
+                st.error("Account not found.")
+            elif not verify_password(current_pw, row["password_hash"]):
                 st.error("Current password is incorrect.")
             elif not is_password_strong_enough(new_pw):
                 st.warning(f"New password should be at least {MIN_PASSWORD_LENGTH} characters.")
