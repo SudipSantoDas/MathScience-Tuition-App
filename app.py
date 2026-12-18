@@ -533,7 +533,7 @@ def _create_schema(conn):
         conn.commit()
     elif hasattr(conn, "_raw") and hasattr(conn._raw, "commit"):
         conn._raw.commit()
-        for _idx in [
+    for _idx in [
         "CREATE INDEX IF NOT EXISTS idx_audit_inst ON audit_log(institute_id)",
         "CREATE INDEX IF NOT EXISTS idx_payment_links_inst ON premium_payment_links(institute_id)",
     ]:
