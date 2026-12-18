@@ -1959,7 +1959,10 @@ def render_plan_banner(institute_id: int):
 
 def render_premium_upgrade_widget(institute_id: int, institute_name: str, admin_email: str):
     plan = st.session_state.get("institute_plan", "Free")
-    if plan == "Premium" or not razorpay_configured():
+    if plan == "Premium":
+        return
+    if not razorpay_configured():
+        st.warning("Razorpay keys missing in Streamlit Secrets (RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET).")
         return
 
     st.markdown(f"#### 💳 Upgrade to Premium — pay online (₹{PREMIUM_UPGRADE_AMOUNT_INR})")
