@@ -1032,15 +1032,18 @@ def count_students(conn, institute_id: int) -> int:
     ).fetchone()[0]
 
 def can_add_student(conn, institute_id: int):
-    plan = st.session_state.get("institute_plan", "Free")
+    inst = get_institute(conn, institute_id)
+    if not inst:
+        return False, "Institute not found."
+    plan = inst.get("plan", "Free")
     if plan == "Premium":
         return True, None
-    limit = st.session_state.get("student_limit", FREE_STUDENT_LIMIT)
+    limit = inst.get("student_limit") or FREE_STUDENT_LIMIT
     current = count_students(conn, institute_id)
     if current >= limit:
         return False, (
             f"You've reached the Free plan limit of {limit} students. "
-            f"Ask the platform owner to upgrade your institute to Premium to add more."
+            f"Upgrade your institute to Premium to add more."
         )
     return True, None
 
@@ -3050,6 +3053,12 @@ def show_admin_dashboard():
                     elif not is_password_strong_enough(p_pass):
                         st.warning(f"Password should be at least {MIN_PASSWORD_LENGTH} characters.")
                     else:
+                        existing_user = conn.execute(
+                        "SELECT 1 FROM users WHERE email=? LIMIT 1", (clean_email,)
+                    ).fetchone()
+                    if existing_user:
+                        st.error("An account with that email already exists.")
+                    else:
                         try:
                             st.toast("Creating parent account…", icon="⏳")
                             with st.spinner("Creating parent account…"):
@@ -3060,8 +3069,10 @@ def show_admin_dashboard():
                                         update_student_parent_email(conn, institute_id, match["id"], clean_email)
                             st.success(f"Parent account created for {clean_email}. Give them this email + the password you set, and tell them to use the 'Login' tab.")
                             st.rerun()
-                        except Exception:
+                        except sqlite3.IntegrityError:
                             st.error("An account with that email already exists.")
+                        except Exception as exc:
+                            st.error(f"Could not create account due to a database error: {exc}")
                 else:
                     st.warning("Email and password are required.")
 
@@ -3098,14 +3109,22 @@ def show_admin_dashboard():
                     elif not is_password_strong_enough(t_pass):
                         st.warning(f"Password should be at least {MIN_PASSWORD_LENGTH} characters.")
                     else:
+                        existing_user = conn.execute(
+                        "SELECT 1 FROM users WHERE email=? LIMIT 1", (clean_t_email,)
+                    ).fetchone()
+                    if existing_user:
+                        st.error("An account with that email already exists.")
+                    else:
                         try:
                             st.toast("Creating teacher account…", icon="⏳")
                             with st.spinner("Creating teacher account…"):
                                 create_teacher_account(conn, institute_id, clean_t_email, t_pass)
                             st.success(f"Teacher account created for {clean_t_email}. Give them this email + the password you set, and tell them to use the 'Login' tab.")
                             st.rerun()
-                        except Exception:
+                        except sqlite3.IntegrityError:
                             st.error("An account with that email already exists.")
+                        except Exception as exc:
+                            st.error(f"Could not create account due to a database error: {exc}")
                 else:
                     st.warning("Email and password are required.")
 
