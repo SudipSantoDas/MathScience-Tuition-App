@@ -1213,7 +1213,7 @@ def refresh_premium_payment_link_status(conn, institute_id: int, link_id: str, a
     ).fetchone()
     if not row:
         raise RuntimeError("That payment link does not belong to this academy.")
-    provider = row["provider"] or "razorpay"
+    provider = dict(row).get("provider") or "razorpay"
     if provider == "stripe":
         result = _stripe_request("GET", f"/checkout/sessions/{link_id}")
         if result.get("payment_status") == "paid":
@@ -1647,7 +1647,18 @@ def delete_institute(conn, institute_id: int, actor_email: str = ""):
     conn.execute("DELETE FROM institutes WHERE id=?", (institute_id,))
     conn.commit()
 
+SCHEMA_VERSION = "2026-12-19-global-1"
+
+@st.cache_resource(show_spinner=False)
+def _ensure_schema_current(version: str, _conn):
+    """Runs the (idempotent) schema + column migrations once per process per SCHEMA_VERSION,
+    even when Streamlit keeps a cached DB connection across code updates."""
+    _create_schema(_conn)
+    _ensure_multitenancy_columns(_conn)
+    return version
+
 conn = get_connection()
+_ensure_schema_current(SCHEMA_VERSION, conn)
 
 # ----------------------------------------------------
 # 4. SESSION STATE
@@ -2672,6 +2683,7 @@ def render_premium_upgrade_widget(institute_id: int, institute_name: str, admin_
         "SELECT * FROM premium_payment_links WHERE institute_id=? AND status='created' ORDER BY created_at DESC LIMIT 1",
         (institute_id,),
     ).fetchone()
+    pending = dict(pending) if pending else None
 
     if not pending:
         if st.button("💳 Generate Payment Link", type="primary", use_container_width=True, key="gen_premium_link"):
@@ -2708,7 +2720,7 @@ def render_premium_upgrade_widget(institute_id: int, institute_name: str, admin_
                     st.error(str(e))
 
     if pending:
-        p_cur = pending["currency"] or "INR"
+        p_cur = pending.get("currency") or "INR"
         p_text = fmt_money(pending["amount"], CURRENCY_SYMBOLS.get(p_cur, p_cur + " "))
         st.markdown(f"[👉 Click here to pay {p_text}]({pending['short_url']})")
         if p_cur != offer_cur or float(pending["amount"] or 0) != float(offer_amount):
