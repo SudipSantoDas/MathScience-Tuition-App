@@ -28,6 +28,7 @@ from zoneinfo import ZoneInfo
 # ----------------------------------------------------
 # 1. PAGE CONFIGURATION
 # ----------------------------------------------------
+_RUN_T0 = time.perf_counter()
 st.set_page_config(
     page_title="MathScience Tuition Academy",
     page_icon="🎓",
@@ -39,7 +40,7 @@ def _fetch_mathscience_posts_cached(limit=5):
     # Raises on failure so a failed request is NOT cached for an hour.
     url = f"https://mathscience.in/wp-json/wp/v2/posts?per_page={int(limit)}&_fields=title,excerpt,link"
     req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
-    with urllib.request.urlopen(req, timeout=6) as resp:
+    with urllib.request.urlopen(req, timeout=3) as resp:
         data = json.loads(resp.read().decode("utf-8"))
     posts = []
     for item in data:
@@ -64,10 +65,18 @@ def _fetch_mathscience_posts_cached(limit=5):
         raise ValueError("No posts returned")
     return posts
 
+@st.cache_resource
+def _posts_failure_state():
+    return {"failed_at": 0.0}
+
 def fetch_mathscience_posts(limit=5):
+    state = _posts_failure_state()
+    if time.time() - state["failed_at"] < 300:
+        return []  # failed recently; don't make every click wait on a slow site
     try:
         return _fetch_mathscience_posts_cached(limit)
     except Exception:
+        state["failed_at"] = time.time()
         return []
 
 def render_mathscience_resources(limit=5):
@@ -389,6 +398,17 @@ class _TursoConnWrapper:
         self.auth_token = auth_token if auth_token is not None else globals().get("TURSO_AUTH_TOKEN")
 
     def execute(self, sql, params=()):
+        t0 = time.perf_counter()
+        try:
+            return self._execute_impl(sql, params)
+        finally:
+            try:
+                st.session_state["_dbq_n"] = st.session_state.get("_dbq_n", 0) + 1
+                st.session_state["_dbq_t"] = st.session_state.get("_dbq_t", 0.0) + (time.perf_counter() - t0)
+            except Exception:
+                pass
+
+    def _execute_impl(self, sql, params=()):
         if sql is None:
             sql_str = ""
         elif isinstance(sql, str):
@@ -548,10 +568,15 @@ def get_connection():
     if conn is None:
         conn = _create_raw_connection()
         holder["conn"] = conn
+        holder["checked_at"] = time.time()
         return conn
+
+    if time.time() - holder.get("checked_at", 0) < 120:
+        return conn  # checked recently; the wrapper also reconnects on real connection errors
 
     try:
         conn.execute("SELECT 1").fetchone()
+        holder["checked_at"] = time.time()
     except (KeyboardInterrupt, SystemExit):
         raise
     except BaseException:
@@ -559,6 +584,7 @@ def get_connection():
         holder["conn"] = None
         conn = _create_raw_connection()
         holder["conn"] = conn
+        holder["checked_at"] = time.time()
 
     return conn
 
@@ -651,6 +677,14 @@ def _create_schema(conn):
         conn.commit()
     elif hasattr(conn, "_raw") and hasattr(conn._raw, "commit"):
         conn._raw.commit()
+    for _idx in [
+        "CREATE INDEX IF NOT EXISTS idx_audit_inst ON audit_log(institute_id)",
+        "CREATE INDEX IF NOT EXISTS idx_payment_links_inst ON premium_payment_links(institute_id)",
+    ]:
+        try:
+            conn.execute(_idx)
+        except Exception:
+            pass
     ensure_institute_locale_columns(conn)
 def _ensure_column(conn, table: str, column: str, coltype: str):
     try:
@@ -699,6 +733,25 @@ def _ensure_multitenancy_columns(conn):
     _ensure_column(conn, "users", "totp_secret", "TEXT")
     _ensure_column(conn, "premium_payment_links", "provider", "TEXT")
     _ensure_column(conn, "premium_payment_links", "currency", "TEXT")
+    for col_name, col_def in [
+        ("billing_provider", "TEXT"),
+        ("provider_subscription_id", "TEXT"),
+        ("plan_status", "TEXT DEFAULT 'active'"),
+        ("plan_expires_at", "TEXT"),
+    ]:
+        _ensure_column(conn, "institutes", col_name, col_def)
+    for _idx in [
+        "CREATE INDEX IF NOT EXISTS idx_users_inst ON users(institute_id)",
+        "CREATE INDEX IF NOT EXISTS idx_students_inst ON students(institute_id)",
+        "CREATE INDEX IF NOT EXISTS idx_classrooms_inst ON classrooms(institute_id)",
+        "CREATE INDEX IF NOT EXISTS idx_attendance_inst_date ON attendance(institute_id, date)",
+        "CREATE INDEX IF NOT EXISTS idx_fin_inst_date ON financial_records(institute_id, date)",
+        "CREATE INDEX IF NOT EXISTS idx_notices_inst ON notices(institute_id)",
+    ]:
+        try:
+            conn.execute(_idx)
+        except Exception:
+            pass
     _ensure_extra_tables(conn)
 
 def _migrate_local_file_into_turso_if_needed(turso_conn):
@@ -1058,6 +1111,7 @@ def list_institutes(conn):
     return result
 
 def set_institute_plan(conn, institute_id: int, plan: str, student_limit: int, actor_email: str = ""):
+    _RUN_MEMO.clear()
     conn.execute(
         "UPDATE institutes SET plan=?, student_limit=?, plan_status='active', plan_expires_at=NULL WHERE id=?", (plan, student_limit, institute_id)
     )
@@ -1240,15 +1294,34 @@ def count_students(conn, institute_id: int) -> int:
     ).fetchone()[0]
 
 def can_add_student(conn, institute_id: int):
-    plan = st.session_state.get("institute_plan", "Free")
-    if plan == "Premium":
+    inst = get_institute(conn, institute_id)
+    if not inst:
+        return False, "Institute not found."
+    plan = (inst.get("plan") or "Free").strip()
+    status = (inst.get("plan_status") or "active").strip().lower()
+    expires_raw = inst.get("plan_expires_at")
+
+    is_active_premium = plan == "Premium" and status in {"active", "grace"}
+    if is_active_premium and expires_raw:
+        try:
+            expires_dt = datetime.datetime.fromisoformat(str(expires_raw).replace("Z", "+00:00"))
+            if expires_dt.tzinfo is None:
+                expires_dt = expires_dt.replace(tzinfo=datetime.timezone.utc)
+            if expires_dt < datetime.datetime.now(datetime.timezone.utc):
+                is_active_premium = False
+        except ValueError:
+            is_active_premium = False
+
+    if is_active_premium:
         return True, None
-    limit = st.session_state.get("student_limit", FREE_STUDENT_LIMIT)
+
+    # Expired / cancelled Premium falls back to the Free limit (not the 999999 stored for Premium)
+    limit = FREE_STUDENT_LIMIT if plan == "Premium" else (inst.get("student_limit") or FREE_STUDENT_LIMIT)
     current = count_students(conn, institute_id)
     if current >= limit:
         return False, (
-            f"You've reached the Free plan limit of {limit} students. "
-            f"Ask the platform owner to upgrade your institute to Premium to add more."
+            f"Your institute is on the Free plan limit ({limit} students). "
+            f"Renew or upgrade to Premium to add more."
         )
     return True, None
 
@@ -1630,6 +1703,7 @@ def erase_student(conn, institute_id: int, student_id: str, actor_email: str = "
 
 def delete_institute(conn, institute_id: int, actor_email: str = ""):
     inst = get_institute(conn, institute_id)
+    _RUN_MEMO.clear()
     if not inst:
         return
     log_audit_event(
@@ -1647,7 +1721,26 @@ def delete_institute(conn, institute_id: int, actor_email: str = ""):
     conn.execute("DELETE FROM institutes WHERE id=?", (institute_id,))
     conn.commit()
 
-SCHEMA_VERSION = "2026-12-19-global-1"
+st.session_state["_dbq_n"] = 0
+st.session_state["_dbq_t"] = 0.0
+
+_RUN_MEMO = {}  # lives for one script run only (the script namespace is rebuilt on every rerun)
+
+_get_institute_locale_uncached = get_institute_locale
+def get_institute_locale(conn, institute_id):
+    key = ("locale", institute_id)
+    if key not in _RUN_MEMO:
+        _RUN_MEMO[key] = _get_institute_locale_uncached(conn, institute_id)
+    return dict(_RUN_MEMO[key])
+
+_get_institute_uncached = get_institute
+def get_institute(conn, institute_id):
+    key = ("institute", institute_id)
+    if key not in _RUN_MEMO:
+        _RUN_MEMO[key] = _get_institute_uncached(conn, institute_id)
+    return dict(_RUN_MEMO[key]) if _RUN_MEMO[key] else None
+
+SCHEMA_VERSION = "2026-12-19-global-2"
 
 @st.cache_resource(show_spinner=False)
 def _ensure_schema_current(version: str, _conn):
@@ -2137,7 +2230,6 @@ st.markdown(f"""
 
     [data-testid="stToolbar"],
     [data-testid="stDecoration"],
-    [data-testid="stStatusWidget"],
     #MainMenu,
     footer,
     div[class*="viewerBadge"] {{
@@ -2503,6 +2595,31 @@ st.markdown(f"""
         background: rgba(74, 222, 128, 0.08);
         border-color: #4ade80;
     }}
+
+    /* Visible progress bar while the app is working, so clicks never feel dead */
+    .stApp[data-test-script-state="running"]::before {{
+        content: "";
+        position: fixed;
+        top: 0; left: 0;
+        width: 100%; height: 4px;
+        background: linear-gradient(90deg, #38bdf8, #6366f1, #22d3ee, #38bdf8);
+        background-size: 300% 100%;
+        animation: ms-progress 1s linear infinite;
+        z-index: 1000000;
+    }}
+    @keyframes ms-progress {{
+        0% {{ background-position: 300% 0; }}
+        100% {{ background-position: 0 0; }}
+    }}
+    .stApp[data-test-script-state="running"] button {{ cursor: progress !important; }}
+    [data-testid="stStatusWidget"] {{
+        background: rgba(15, 23, 42, 0.92) !important;
+        border: 1px solid #38bdf8 !important;
+        border-radius: 999px !important;
+        padding: 2px 10px !important;
+        z-index: 1000001 !important;
+    }}
+    [data-testid="stStatusWidget"] * {{ color: #f8fafc !important; }}
 
     .block-container {{
         padding-top: 1.25rem !important;
@@ -3330,21 +3447,23 @@ def show_teacher_dashboard():
     
         attendance_status = {}
         st.write("---")
-        for s in active_roster:
-            s_id = s["id"]
-            default_checked = existing_for_date.get(s_id, None)
-            override = st.session_state.get("att_override")
-            if override and override.get("date") == today_str:
-                default_checked = override["value"]
-            else:
-                default_checked = (default_checked == "Present") if default_checked is not None else st.session_state.att_mark_default
-            attendance_status[s_id] = st.checkbox(
-                f"{s['name']} — {s['grade']} ({s.get('subject', 'General')})",
-                value=default_checked,
-                key=f"att_check_{s_id}_{today_str}_{batch_stamp}"
-            )
-    
-        if st.button("Submit Attendance Register", use_container_width=True, key="att_submit_unique_final"):
+        with st.form(f"att_form_{today_str}_{batch_stamp}"):
+            for s in active_roster:
+                s_id = s["id"]
+                default_checked = existing_for_date.get(s_id, None)
+                override = st.session_state.get("att_override")
+                if override and override.get("date") == today_str:
+                    default_checked = override["value"]
+                else:
+                    default_checked = (default_checked == "Present") if default_checked is not None else st.session_state.att_mark_default
+                attendance_status[s_id] = st.checkbox(
+                    f"{s['name']} — {s['grade']} ({s.get('subject', 'General')})",
+                    value=default_checked,
+                    key=f"att_check_{s_id}_{today_str}_{batch_stamp}"
+                )
+            att_submitted = st.form_submit_button("Submit Attendance Register", use_container_width=True)
+
+        if att_submitted:
             entries = [
                 {
                     "student_id": s["id"],
@@ -4130,3 +4249,12 @@ else:
         "SuperAdmin": show_super_admin_dashboard,
     }
     dashboard_routes.get(st.session_state.active_view, show_admin_dashboard)()
+
+    try:
+        if st.query_params.get("debug") == "1":
+            st.sidebar.caption(
+                f"⏱ run {time.perf_counter() - _RUN_T0:.2f}s · DB {st.session_state.get('_dbq_n', 0)} queries "
+                f"· {st.session_state.get('_dbq_t', 0.0):.2f}s in DB"
+            )
+    except Exception:
+        pass
