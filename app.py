@@ -15,6 +15,15 @@ import re
 import json
 import urllib.request
 import urllib.error
+import urllib.parse
+import smtplib
+import ssl
+import zipfile
+import hmac
+import struct
+import time
+from email.message import EmailMessage
+from zoneinfo import ZoneInfo
 
 # ----------------------------------------------------
 # 1. PAGE CONFIGURATION
@@ -97,7 +106,22 @@ CURRENCY_OPTIONS = {
     "USD ($)": ("USD", "$"),
     "EUR (€)": ("EUR", "€"),
     "GBP (£)": ("GBP", "£"),
+    "AED (د.إ)": ("AED", "د.إ"),
+    "SAR (﷼)": ("SAR", "﷼"),
+    "SGD (S$)": ("SGD", "S$"),
+    "MYR (RM)": ("MYR", "RM"),
+    "AUD (A$)": ("AUD", "A$"),
+    "CAD (C$)": ("CAD", "C$"),
+    "CHF (CHF)": ("CHF", "CHF"),
+    "ZAR (R)": ("ZAR", "R"),
+    "NGN (₦)": ("NGN", "₦"),
+    "KES (KSh)": ("KES", "KSh"),
+    "PKR (₨)": ("PKR", "₨"),
+    "BDT (৳)": ("BDT", "৳"),
+    "LKR (Rs)": ("LKR", "Rs"),
+    "PHP (₱)": ("PHP", "₱"),
 }
+CURRENCY_SYMBOLS = {code: sym for code, sym in CURRENCY_OPTIONS.values()}
 
 GROUP_LABEL_OPTIONS = ["Batch", "Class", "Cohort", "Section"]
 
@@ -117,6 +141,8 @@ def ensure_institute_locale_columns(conn):
         ("currency_code", "TEXT DEFAULT 'INR'"),
         ("currency_symbol", "TEXT DEFAULT '₹'"),
         ("group_label", "TEXT DEFAULT 'Batch'"),
+        ("timezone", "TEXT DEFAULT 'Asia/Kolkata'"),
+        ("consent_at", "TEXT"),
     ]
     for col_name, col_def in migrations:
         if col_name not in existing_cols:
@@ -134,31 +160,26 @@ def get_institute_locale(conn, institute_id):
         "currency_code": "INR",
         "currency_symbol": "₹",
         "group_label": "Batch",
+        "timezone": "UTC",
     }
     if not institute_id:
         return defaults
     try:
         row = conn.execute(
-            """
-            SELECT currency_code, currency_symbol, group_label
-            FROM institutes
-            WHERE id = ?
-            LIMIT 1
-            """,
+            "SELECT currency_code, currency_symbol, group_label, timezone FROM institutes WHERE id = ? LIMIT 1",
             (institute_id,),
         ).fetchone()
         if row:
-            code = row[0] if isinstance(row, (tuple, list)) else row["currency_code"]
-            symbol = row[1] if isinstance(row, (tuple, list)) else row["currency_symbol"]
-            label = row[2] if isinstance(row, (tuple, list)) else row["group_label"]
             return {
-                "currency_code": code or "INR",
-                "currency_symbol": symbol or "₹",
-                "group_label": label or "Batch",
+                "currency_code": row["currency_code"] or "INR",
+                "currency_symbol": row["currency_symbol"] or "₹",
+                "group_label": row["group_label"] or "Batch",
+                "timezone": row["timezone"] or "Asia/Kolkata",
             }
     except Exception:
         pass
     return defaults
+
 # Super Admin (platform owner) credentials — only used the very first time the
 # app runs against a brand-new database, to seed the account. Set these as
 # environment variables on Streamlit Cloud (Settings -> Secrets) BEFORE first
@@ -213,6 +234,89 @@ def _razorpay_request(method: str, path: str, payload: dict | None = None) -> di
         raise RuntimeError(f"Razorpay error: {msg}")
     except Exception as e:
         raise RuntimeError(f"Could not reach Razorpay: {e}")
+
+# ----------------------------------------------------
+# 1B1. GLOBAL CONFIGURATION (company, email, Stripe, prices)
+# ----------------------------------------------------
+COMPANY_NAME = _get_secret_or_env("COMPANY_NAME", "MathScience")
+SUPPORT_EMAIL = _get_secret_or_env("SUPPORT_EMAIL", "")
+APP_URL = _get_secret_or_env("APP_URL", "https://mathscience.in")
+
+SMTP_HOST = _get_secret_or_env("SMTP_HOST", "")
+SMTP_PORT = int(_get_secret_or_env("SMTP_PORT", "587") or 587)
+SMTP_USER = _get_secret_or_env("SMTP_USER", "")
+SMTP_PASSWORD = _get_secret_or_env("SMTP_PASSWORD", "")
+SMTP_FROM = _get_secret_or_env("SMTP_FROM", "")
+
+STRIPE_SECRET_KEY = _get_secret_or_env("STRIPE_SECRET_KEY", "")
+
+# One-time Premium upgrade price per currency (major units). These are
+# PLACEHOLDERS - set your own with PREMIUM_PRICES_JSON, e.g. {"USD": 5, "AED": 18}.
+PREMIUM_PRICES = {
+    "INR": PREMIUM_UPGRADE_AMOUNT_INR, "USD": 3, "EUR": 3, "GBP": 3, "AED": 12,
+    "SAR": 12, "SGD": 4, "MYR": 14, "AUD": 5, "CAD": 4, "CHF": 3, "ZAR": 55,
+    "NGN": 4500, "KES": 400, "PKR": 800, "BDT": 350, "LKR": 900, "PHP": 170,
+}
+try:
+    _extra_prices = json.loads(_get_secret_or_env("PREMIUM_PRICES_JSON", "") or "{}")
+    for _k, _v in _extra_prices.items():
+        PREMIUM_PRICES[str(_k).upper()] = float(_v)
+except Exception:
+    pass
+
+TIMEZONE_OPTIONS = [
+    "Asia/Kolkata", "Asia/Dubai", "Asia/Riyadh", "Asia/Karachi", "Asia/Dhaka",
+    "Asia/Colombo", "Asia/Kathmandu", "Asia/Singapore", "Asia/Kuala_Lumpur",
+    "Asia/Manila", "Asia/Jakarta", "Africa/Lagos", "Africa/Nairobi",
+    "Africa/Johannesburg", "Africa/Cairo", "Europe/London", "Europe/Paris",
+    "Europe/Berlin", "Europe/Madrid", "America/New_York", "America/Chicago",
+    "America/Denver", "America/Los_Angeles", "America/Toronto",
+    "America/Sao_Paulo", "Australia/Sydney", "Pacific/Auckland", "UTC",
+]
+
+def stripe_configured() -> bool:
+    return bool(STRIPE_SECRET_KEY)
+
+def smtp_configured() -> bool:
+    return bool(SMTP_HOST and SMTP_FROM)
+
+def _stripe_request(method: str, path: str, form: dict | None = None) -> dict:
+    url = f"https://api.stripe.com/v1{path}"
+    data = urllib.parse.urlencode(form).encode("utf-8") if form else None
+    req = urllib.request.Request(url, data=data, method=method)
+    req.add_header("Authorization", f"Bearer {STRIPE_SECRET_KEY}")
+    if data:
+        req.add_header("Content-Type", "application/x-www-form-urlencoded")
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return json.loads(resp.read().decode())
+    except urllib.error.HTTPError as e:
+        try:
+            msg = json.loads(e.read().decode()).get("error", {}).get("message", str(e))
+        except Exception:
+            msg = str(e)
+        raise RuntimeError(f"Stripe error: {msg}")
+    except Exception as e:
+        raise RuntimeError(f"Could not reach Stripe: {e}")
+
+def send_email(to_addr: str, subject: str, body: str):
+    msg = EmailMessage()
+    msg["From"] = SMTP_FROM
+    msg["To"] = to_addr
+    msg["Subject"] = subject
+    msg.set_content(body)
+    ctx = ssl.create_default_context()
+    if SMTP_PORT == 465:
+        with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, context=ctx, timeout=15) as s:
+            if SMTP_USER:
+                s.login(SMTP_USER, SMTP_PASSWORD)
+            s.send_message(msg)
+    else:
+        with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=15) as s:
+            s.starttls(context=ctx)
+            if SMTP_USER:
+                s.login(SMTP_USER, SMTP_PASSWORD)
+            s.send_message(msg)
 
 # ----------------------------------------------------
 # 1B. TURSO (REMOTE, PERSISTENT DATABASE) CONFIGURATION
@@ -370,18 +474,32 @@ class _TursoConnWrapper:
 # ----------------------------------------------------
 # 2. PASSWORD HASHING
 # ----------------------------------------------------
-def hash_password(password: str, salt_hex: str | None = None) -> str:
+PBKDF2_ITERATIONS = 600_000
+_LEGACY_PBKDF2_ITERATIONS = 100_000
+
+def hash_password(password: str, salt_hex: str | None = None, iterations: int = PBKDF2_ITERATIONS) -> str:
     if salt_hex is None:
         salt_hex = secrets.token_hex(16)
-    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt_hex), 100_000)
-    return f"{salt_hex}${dk.hex()}"
+    dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt_hex), iterations)
+    return f"pbkdf2_sha256${iterations}${salt_hex}${dk.hex()}"
 
 def verify_password(password: str, stored: str) -> bool:
+    """Accepts the new versioned format and the legacy 'salt$hash' (100k) format."""
     try:
-        salt_hex, _ = stored.split("$")
-    except ValueError:
+        parts = stored.split("$")
+        if len(parts) == 2:
+            iterations, salt_hex = _LEGACY_PBKDF2_ITERATIONS, parts[0]
+        elif len(parts) == 4 and parts[0] == "pbkdf2_sha256":
+            iterations, salt_hex = int(parts[1]), parts[2]
+        else:
+            return False
+        dk = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), bytes.fromhex(salt_hex), iterations)
+    except (ValueError, TypeError, AttributeError):
         return False
-    return secrets.compare_digest(hash_password(password, salt_hex), stored)
+    return secrets.compare_digest(dk.hex(), parts[-1])
+
+def password_needs_rehash(stored: str) -> bool:
+    return not str(stored).startswith(f"pbkdf2_sha256${PBKDF2_ITERATIONS}$")
 
 def is_password_strong_enough(password: str) -> bool:
     return bool(password) and len(password) >= MIN_PASSWORD_LENGTH
@@ -533,14 +651,6 @@ def _create_schema(conn):
         conn.commit()
     elif hasattr(conn, "_raw") and hasattr(conn._raw, "commit"):
         conn._raw.commit()
-    for _idx in [
-        "CREATE INDEX IF NOT EXISTS idx_audit_inst ON audit_log(institute_id)",
-        "CREATE INDEX IF NOT EXISTS idx_payment_links_inst ON premium_payment_links(institute_id)",
-    ]:
-        try:
-            conn.execute(_idx)
-        except Exception:
-            pass
     ensure_institute_locale_columns(conn)
 def _ensure_column(conn, table: str, column: str, coltype: str):
     try:
@@ -561,6 +671,19 @@ def _ensure_column(conn, table: str, column: str, coltype: str):
         st.warning(f"Could not verify/add column '{column}' on '{table}': {e}")
 
 
+def _ensure_extra_tables(conn):
+    try:
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS password_resets (
+                email TEXT PRIMARY KEY, code_hash TEXT NOT NULL, expires_at TEXT NOT NULL,
+                attempts INTEGER DEFAULT 0, created_at TEXT
+            )"""
+        )
+        conn.commit()
+    except Exception as e:
+        st.warning(f"Could not verify password reset table: {e}")
+
+
 def _ensure_multitenancy_columns(conn):
     _ensure_column(conn, "financial_records", "student_id", "TEXT")
     _ensure_column(conn, "users", "institute_id", "INTEGER")
@@ -573,25 +696,11 @@ def _ensure_multitenancy_columns(conn):
     _ensure_column(conn, "notices", "institute_id", "INTEGER")
     _ensure_column(conn, "notices", "target_grade", "TEXT")
     _ensure_column(conn, "students", "is_deleted", "INTEGER DEFAULT 0")
-    for _idx in [
-        "CREATE INDEX IF NOT EXISTS idx_users_inst ON users(institute_id)",
-        "CREATE INDEX IF NOT EXISTS idx_students_inst ON students(institute_id)",
-        "CREATE INDEX IF NOT EXISTS idx_classrooms_inst ON classrooms(institute_id)",
-        "CREATE INDEX IF NOT EXISTS idx_attendance_inst_date ON attendance(institute_id, date)",
-        "CREATE INDEX IF NOT EXISTS idx_fin_inst_date ON financial_records(institute_id, date)",
-        "CREATE INDEX IF NOT EXISTS idx_notices_inst ON notices(institute_id)",
-    ]:
-        try:
-            conn.execute(_idx)
-        except Exception:
-            pass
-    for col_name, col_def in [
-            ("billing_provider", "TEXT"),
-            ("provider_subscription_id", "TEXT"),
-            ("plan_status", "TEXT DEFAULT 'active'"),
-            ("plan_expires_at", "TEXT"),
-        ]:
-            _ensure_column(conn, "institutes", col_name, col_def)
+    _ensure_column(conn, "users", "totp_secret", "TEXT")
+    _ensure_column(conn, "premium_payment_links", "provider", "TEXT")
+    _ensure_column(conn, "premium_payment_links", "currency", "TEXT")
+    _ensure_extra_tables(conn)
+
 def _migrate_local_file_into_turso_if_needed(turso_conn):
     if not os.path.exists(DB_PATH):
         return
@@ -848,13 +957,19 @@ def update_password(conn, email: str, new_password: str):
 
 def authenticate(conn, email: str, password: str):
     row = conn.execute(
-        "SELECT password_hash, role, institute_id, is_super_admin FROM users WHERE email=?", (email,)
+        "SELECT password_hash, role, institute_id, is_super_admin, totp_secret FROM users WHERE email=?", (email,)
     ).fetchone()
     if row and verify_password(password, row["password_hash"]):
+        if password_needs_rehash(row["password_hash"]):
+            try:
+                update_password(conn, email, password)  # silently upgrade old hashes
+            except Exception:
+                pass
         return {
             "role": row["role"],
             "institute_id": row["institute_id"],
             "is_super_admin": bool(row["is_super_admin"]),
+            "totp_secret": row["totp_secret"],
         }
     return None
 
@@ -895,13 +1010,22 @@ def delete_teacher_account(conn, institute_id: int, email: str):
     delete_account(conn, institute_id, email, "Teacher")
 
 # ---- Institutes (multi-tenancy) ----
-def create_institute_and_admin(conn, institute_name: str, owner_email: str, password: str):
+def create_institute_and_admin(
+    conn, institute_name: str, owner_email: str, password: str,
+    currency_code: str = "INR", currency_symbol: str = "₹",
+    timezone: str = "Asia/Kolkata", consent: bool = True,
+):
     existing = conn.execute("SELECT 1 FROM users WHERE email=?", (owner_email,)).fetchone()
     if existing:
         raise ValueError("An account with that email already exists.")
     cur = conn.execute(
-        "INSERT INTO institutes(name, owner_email, plan, student_limit, created_at) VALUES (?,?,?,?,?)",
-        (institute_name, owner_email, "Free", FREE_STUDENT_LIMIT, datetime.date.today().strftime("%Y-%m-%d")),
+        "INSERT INTO institutes(name, owner_email, plan, student_limit, created_at, currency_code, currency_symbol, timezone, consent_at) VALUES (?,?,?,?,?,?,?,?,?)",
+        (
+            institute_name, owner_email, "Free", FREE_STUDENT_LIMIT,
+            datetime.date.today().strftime("%Y-%m-%d"),
+            currency_code, currency_symbol, timezone,
+            datetime.datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S") if consent else None,
+        ),
     )
     institute_id = _last_insert_id(conn)
     try:
@@ -935,7 +1059,7 @@ def list_institutes(conn):
 
 def set_institute_plan(conn, institute_id: int, plan: str, student_limit: int, actor_email: str = ""):
     conn.execute(
-        "UPDATE institutes SET plan=?, student_limit=? WHERE id=?", (plan, student_limit, institute_id)
+        "UPDATE institutes SET plan=?, student_limit=?, plan_status='active', plan_expires_at=NULL WHERE id=?", (plan, student_limit, institute_id)
     )
     conn.commit()
     log_audit_event(conn, actor_email, "plan_change", f"Set plan to {plan} (limit {student_limit})", institute_id)
@@ -998,6 +1122,37 @@ def seed_demo_institute(conn) -> int:
     return inst_id
 
 
+CURRENCY_SYMBOL_LOOKUP = CURRENCY_SYMBOLS
+
+def premium_offer(conn, institute_id: int):
+    """(provider, currency, amount) for this institute, or None if no gateway is configured."""
+    code = get_institute_locale(conn, institute_id)["currency_code"]
+    if code == "INR" and razorpay_configured():
+        return ("razorpay", "INR", PREMIUM_PRICES.get("INR", PREMIUM_UPGRADE_AMOUNT_INR))
+    if stripe_configured():
+        cur = code if code in PREMIUM_PRICES else "USD"
+        return ("stripe", cur, PREMIUM_PRICES[cur])
+    if razorpay_configured():
+        return ("razorpay", "INR", PREMIUM_PRICES.get("INR", PREMIUM_UPGRADE_AMOUNT_INR))
+    return None
+
+def _stripe_checkout(institute_id: int, institute_name: str, admin_email: str, currency: str, amount: float):
+    form = {
+        "mode": "payment",
+        "success_url": APP_URL,
+        "cancel_url": APP_URL,
+        "client_reference_id": f"premium-{institute_id}",
+        "metadata[institute_id]": str(institute_id),
+        "line_items[0][quantity]": "1",
+        "line_items[0][price_data][currency]": currency.lower(),
+        "line_items[0][price_data][unit_amount]": str(int(round(amount * 100))),
+        "line_items[0][price_data][product_data][name]": f"Premium upgrade - {institute_name}",
+    }
+    if is_valid_email(admin_email or ""):
+        form["customer_email"] = admin_email
+    result = _stripe_request("POST", "/checkout/sessions", form)
+    return result["id"], result["url"], "created"
+
 def get_or_create_premium_payment_link(conn, institute_id: int, institute_name: str, admin_email: str, force_new: bool = False) -> dict:
     if not force_new:
         existing = conn.execute(
@@ -1013,43 +1168,70 @@ def get_or_create_premium_payment_link(conn, institute_id: int, institute_name: 
         )
         conn.commit()
 
-    payload = {
-        "amount": PREMIUM_UPGRADE_AMOUNT_INR * 100,
-        "currency": "INR",
-        "description": f"Premium upgrade — {institute_name}",
-        "reference_id": f"premium-{institute_id}-{int(datetime.datetime.now().timestamp())}",
-        "notify": {"sms": False, "email": False},
-        "reminder_enable": False,
-    }
-    if admin_email:
-        payload["customer"] = {"email": admin_email}
+    offer = premium_offer(conn, institute_id)
+    if not offer:
+        raise RuntimeError("Online payments are not configured yet. Please contact the platform owner.")
+    provider, currency, amount = offer
 
-    result = _razorpay_request("POST", "/payment_links", payload)
+    if provider == "razorpay":
+        payload = {
+            "amount": int(round(amount * 100)),
+            "currency": "INR",
+            "description": f"Premium upgrade — {institute_name}",
+            "reference_id": f"premium-{institute_id}-{int(datetime.datetime.now().timestamp())}",
+            "notify": {"sms": False, "email": False},
+            "reminder_enable": False,
+        }
+        if admin_email:
+            payload["customer"] = {"email": admin_email}
+        result = _razorpay_request("POST", "/payment_links", payload)
+        link_id, short_url, status = result["id"], result["short_url"], result.get("status", "created")
+    else:
+        try:
+            link_id, short_url, status = _stripe_checkout(institute_id, institute_name, admin_email, currency, amount)
+        except RuntimeError:
+            if currency == "USD" or "USD" not in PREMIUM_PRICES:
+                raise
+            currency, amount = "USD", PREMIUM_PRICES["USD"]  # this currency isn't enabled on the Stripe account
+            link_id, short_url, status = _stripe_checkout(institute_id, institute_name, admin_email, currency, amount)
+
     created_at = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     conn.execute(
-        "INSERT INTO premium_payment_links(link_id, institute_id, amount, short_url, status, created_at) VALUES (?,?,?,?,?,?)",
-        (result["id"], institute_id, PREMIUM_UPGRADE_AMOUNT_INR, result["short_url"], result.get("status", "created"), created_at),
+        "INSERT INTO premium_payment_links(link_id, institute_id, amount, short_url, status, created_at, provider, currency) VALUES (?,?,?,?,?,?,?,?)",
+        (link_id, institute_id, amount, short_url, status, created_at, provider, currency),
     )
     conn.commit()
     return {
-        "link_id": result["id"], "institute_id": institute_id, "amount": PREMIUM_UPGRADE_AMOUNT_INR,
-        "short_url": result["short_url"], "status": result.get("status", "created"), "created_at": created_at,
+        "link_id": link_id, "institute_id": institute_id, "amount": amount, "short_url": short_url,
+        "status": status, "created_at": created_at, "provider": provider, "currency": currency,
     }
 
 def refresh_premium_payment_link_status(conn, institute_id: int, link_id: str, actor_email: str) -> str:
-    owned = conn.execute(
-        "SELECT 1 FROM premium_payment_links WHERE link_id=? AND institute_id=?",
+    row = conn.execute(
+        "SELECT provider FROM premium_payment_links WHERE link_id=? AND institute_id=?",
         (link_id, institute_id),
     ).fetchone()
-    if not owned:
+    if not row:
         raise RuntimeError("That payment link does not belong to this academy.")
-    result = _razorpay_request("GET", f"/payment_links/{link_id}")
-    status = result.get("status", "created")
+    provider = row["provider"] or "razorpay"
+    if provider == "stripe":
+        result = _stripe_request("GET", f"/checkout/sessions/{link_id}")
+        if result.get("payment_status") == "paid":
+            status = "paid"
+        elif result.get("status") == "expired":
+            status = "expired"
+        else:
+            status = "created"
+    else:
+        result = _razorpay_request("GET", f"/payment_links/{link_id}")
+        status = result.get("status", "created")
     conn.execute("UPDATE premium_payment_links SET status=? WHERE link_id=?", (status, link_id))
     conn.commit()
     if status == "paid":
-        set_institute_plan(conn, institute_id, "Premium", 999999, actor_email=actor_email)
-        log_audit_event(conn, actor_email, "premium_self_upgrade", f"Paid via Razorpay link {link_id}", institute_id)
+        inst = get_institute(conn, institute_id)
+        if not inst or inst.get("plan") != "Premium":
+            set_institute_plan(conn, institute_id, "Premium", 999999, actor_email=actor_email)
+            log_audit_event(conn, actor_email, "premium_self_upgrade", f"Paid via {provider} link {link_id}", institute_id)
     return status
 
 def count_students(conn, institute_id: int) -> int:
@@ -1058,33 +1240,15 @@ def count_students(conn, institute_id: int) -> int:
     ).fetchone()[0]
 
 def can_add_student(conn, institute_id: int):
-    inst = get_institute(conn, institute_id)
-    if not inst:
-        return False, "Institute not found."
-    plan = (inst.get("plan") or "Free").strip()
-    status = (inst.get("plan_status") or "active").strip().lower()
-    expires_raw = inst.get("plan_expires_at")
-
-    is_active_premium = plan == "Premium" and status in {"active", "grace"}
-    if is_active_premium and expires_raw:
-        try:
-            expires_dt = datetime.datetime.fromisoformat(str(expires_raw).replace("Z", "+00:00"))
-            if expires_dt.tzinfo is None:
-                expires_dt = expires_dt.replace(tzinfo=datetime.timezone.utc)
-            if expires_dt < datetime.datetime.now(datetime.timezone.utc):
-                is_active_premium = False
-        except ValueError:
-            is_active_premium = False
-
-    if is_active_premium:
+    plan = st.session_state.get("institute_plan", "Free")
+    if plan == "Premium":
         return True, None
-
-    limit = inst.get("student_limit") or FREE_STUDENT_LIMIT
+    limit = st.session_state.get("student_limit", FREE_STUDENT_LIMIT)
     current = count_students(conn, institute_id)
     if current >= limit:
         return False, (
-            f"Your institute is on the Free plan limit ({limit} students). "
-            f"Renew or upgrade to Premium to add more."
+            f"You've reached the Free plan limit of {limit} students. "
+            f"Ask the platform owner to upgrade your institute to Premium to add more."
         )
     return True, None
 
@@ -1114,7 +1278,7 @@ def add_student(conn, institute_id: int, name, grade, subject, fee, parent_email
     new_id = f"{prefix}{highest + 1}"
     conn.execute(
         "INSERT INTO students(id, name, grade, subject, fee, parent_email, institute_id) VALUES (?,?,?,?,?,?,?)",
-        (new_id, name, grade, subject, fee, parent_email or None, institute_id),
+        (new_id, name, grade, subject, _clean_fee(fee), parent_email or None, institute_id),
     )
     conn.commit()
     return new_id
@@ -1136,7 +1300,7 @@ def bulk_add_students(conn, institute_id: int, rows: list[dict]) -> int:
         new_id = f"{prefix}{next_num}"
         next_num += 1
         try:
-            fee_val = int(float(r.get("fee") or 0))
+            fee_val = _clean_fee(r.get("fee"))
         except (ValueError, TypeError):
             fee_val = 0
         conn.execute(
@@ -1172,7 +1336,7 @@ def update_student_parent_email(conn, institute_id: int, student_id: str, parent
 def update_student(conn, institute_id: int, student_id: str, name: str, grade: str, subject: str, fee: int):
     conn.execute(
         "UPDATE students SET name=?, grade=?, subject=?, fee=? WHERE id=? AND institute_id=?",
-        (name, grade, subject, fee, student_id, institute_id),
+        (name, grade, subject, _clean_fee(fee), student_id, institute_id),
     )
     conn.commit()
 
@@ -1191,7 +1355,7 @@ def list_classrooms(conn, institute_id: int):
 def add_classroom(conn, institute_id: int, title, subject, section, fee):
     conn.execute(
         "INSERT INTO classrooms(title, subject, section, fee, institute_id) VALUES (?,?,?,?,?)",
-        (title, subject, section, fee, institute_id),
+        (title, subject, section, _clean_fee(fee), institute_id),
     )
     conn.commit()
 
@@ -1259,7 +1423,7 @@ def set_payment_status(conn, institute_id: int, student_id: str, status: str):
                     _next_tx_id(conn, institute_id),
                     student["name"],
                     student_id,
-                    datetime.date.today().strftime("%Y-%m-%d"),
+                    institute_today(get_institute_locale(conn, institute_id)["timezone"]).strftime("%Y-%m-%d"),
                     student.get("fee", 0),
                     "Tuition Fee",
                     "Marked Paid (Fee Desk)",
@@ -1308,6 +1472,181 @@ def add_notice(conn, institute_id: int, title, body, priority, date_str, target_
     )
     conn.commit()
 
+# ----------------------------------------------------
+# 3B. GLOBAL-READINESS: money, time, 2FA, password reset, privacy tools
+# ----------------------------------------------------
+def fmt_money(amount, symbol: str = "₹") -> str:
+    try:
+        a = float(amount or 0)
+    except (TypeError, ValueError):
+        a = 0.0
+    return f"{symbol}{a:,.0f}" if abs(a - round(a)) < 0.005 else f"{symbol}{a:,.2f}"
+
+def _clean_fee(value):
+    try:
+        f = float(value or 0)
+    except (TypeError, ValueError):
+        return 0
+    f = max(f, 0.0)
+    return int(f) if f == int(f) else round(f, 2)
+
+def institute_today(tz_name: str | None) -> datetime.date:
+    try:
+        return datetime.datetime.now(ZoneInfo(tz_name or "UTC")).date()
+    except Exception:
+        return datetime.date.today()
+
+# ---- TOTP two-factor (RFC 6238, no external dependency) ----
+def generate_totp_secret() -> str:
+    return base64.b32encode(secrets.token_bytes(20)).decode().rstrip("=")
+
+def _hotp(secret: str, counter: int) -> str:
+    key = base64.b32decode(secret + "=" * (-len(secret) % 8), casefold=True)
+    mac = hmac.new(key, struct.pack(">Q", counter), hashlib.sha1).digest()
+    offset = mac[-1] & 0x0F
+    code = (struct.unpack(">I", mac[offset:offset + 4])[0] & 0x7FFFFFFF) % 1_000_000
+    return f"{code:06d}"
+
+def verify_totp(secret: str, code: str, window: int = 1) -> bool:
+    code = (code or "").strip().replace(" ", "")
+    if not (len(code) == 6 and code.isdigit()):
+        return False
+    counter = int(time.time() // 30)
+    return any(hmac.compare_digest(_hotp(secret, counter + d), code) for d in range(-window, window + 1))
+
+# ---- Password reset by emailed one-time code ----
+RESET_CODE_MINUTES = 15
+RESET_MAX_ATTEMPTS = 5
+
+def _reset_hash(email: str, code: str) -> str:
+    return hashlib.sha256(f"{email}:{code}".encode()).hexdigest()
+
+def issue_password_reset(conn, email: str) -> None:
+    """Emails a 6-digit code if the account exists. Never reveals whether it does."""
+    email = (email or "").strip().lower()
+    if not is_valid_email(email) or not smtp_configured():
+        return
+    if not conn.execute("SELECT 1 FROM users WHERE email=?", (email,)).fetchone():
+        return
+    now = datetime.datetime.now()
+    existing = conn.execute("SELECT created_at FROM password_resets WHERE email=?", (email,)).fetchone()
+    if existing and existing["created_at"]:
+        try:
+            if now - datetime.datetime.strptime(existing["created_at"], "%Y-%m-%d %H:%M:%S") < datetime.timedelta(seconds=60):
+                return  # one code per minute
+        except ValueError:
+            pass
+    code = f"{secrets.randbelow(10 ** 6):06d}"
+    expires = (now + datetime.timedelta(minutes=RESET_CODE_MINUTES)).strftime("%Y-%m-%d %H:%M:%S")
+    conn.execute(
+        """INSERT INTO password_resets(email, code_hash, expires_at, attempts, created_at) VALUES (?,?,?,0,?)
+           ON CONFLICT(email) DO UPDATE SET code_hash=excluded.code_hash, expires_at=excluded.expires_at,
+                                            attempts=0, created_at=excluded.created_at""",
+        (email, _reset_hash(email, code), expires, now.strftime("%Y-%m-%d %H:%M:%S")),
+    )
+    conn.commit()
+    try:
+        send_email(
+            email, f"{COMPANY_NAME}: your password reset code",
+            f"Your password reset code is {code}. It expires in {RESET_CODE_MINUTES} minutes.\n"
+            "If you did not request this, you can ignore this email.",
+        )
+    except Exception:
+        log_audit_event(conn, email, "reset_email_failed", "Could not send reset email (check SMTP settings)", None)
+
+def confirm_password_reset(conn, email: str, code: str, new_password: str):
+    email = (email or "").strip().lower()
+    bad = (False, "Invalid or expired code.")
+    row = conn.execute("SELECT code_hash, expires_at, attempts FROM password_resets WHERE email=?", (email,)).fetchone()
+    if not row:
+        return bad
+    try:
+        expired = datetime.datetime.now() > datetime.datetime.strptime(row["expires_at"], "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        expired = True
+    if expired or (row["attempts"] or 0) >= RESET_MAX_ATTEMPTS:
+        conn.execute("DELETE FROM password_resets WHERE email=?", (email,))
+        conn.commit()
+        return bad
+    if not secrets.compare_digest(row["code_hash"], _reset_hash(email, (code or "").strip())):
+        conn.execute("UPDATE password_resets SET attempts=attempts+1 WHERE email=?", (email,))
+        conn.commit()
+        return bad
+    if not is_password_strong_enough(new_password):
+        return False, f"New password should be at least {MIN_PASSWORD_LENGTH} characters."
+    update_password(conn, email, new_password)
+    conn.execute("DELETE FROM password_resets WHERE email=?", (email,))
+    conn.commit()
+    clear_failed_login(conn, email)
+    return True, "Password updated. You can log in now."
+
+def admin_reset_user_password(conn, institute_id: int, email: str, new_password: str, actor_email: str = ""):
+    row = conn.execute(
+        "SELECT role FROM users WHERE email=? AND institute_id=? AND (is_super_admin IS NULL OR is_super_admin=0)",
+        (email, institute_id),
+    ).fetchone()
+    if not row or row["role"] not in ("Teacher", "Parent"):
+        raise ValueError("No such Teacher/Parent account in your academy.")
+    update_password(conn, email, new_password)
+    clear_failed_login(conn, email)
+    log_audit_event(conn, actor_email, "password_reset", f"Admin reset password for {email}", institute_id)
+
+# ---- Privacy tools: export / erase ----
+def export_institute_data(conn, institute_id: int) -> bytes:
+    queries = {
+        "institute": "SELECT * FROM institutes WHERE id=?",
+        "students": "SELECT * FROM students WHERE institute_id=?",
+        "classrooms": "SELECT * FROM classrooms WHERE institute_id=?",
+        "attendance": "SELECT * FROM attendance WHERE institute_id=?",
+        "payment_status": "SELECT * FROM payment_status WHERE institute_id=?",
+        "financial_records": "SELECT * FROM financial_records WHERE institute_id=?",
+        "notices": "SELECT * FROM notices WHERE institute_id=?",
+        "accounts": "SELECT email, role FROM users WHERE institute_id=?",
+        "audit_log": "SELECT * FROM audit_log WHERE institute_id=?",
+    }
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name, q in queries.items():
+            rows = [dict(r) for r in conn.execute(q, (institute_id,)).fetchall()]
+            z.writestr(f"{name}.csv", rows_to_csv_bytes(rows))
+        z.writestr(
+            "README.txt",
+            f"Full data export generated {datetime.datetime.utcnow().strftime('%Y-%m-%d %H:%M UTC')}.\n"
+            "Password hashes and security secrets are never included.\n",
+        )
+    return buf.getvalue()
+
+def erase_student(conn, institute_id: int, student_id: str, actor_email: str = ""):
+    """Permanent erasure (right to be forgotten). Fee transactions are kept, anonymised."""
+    conn.execute("DELETE FROM attendance WHERE student_id=? AND institute_id=?", (student_id, institute_id))
+    conn.execute("DELETE FROM payment_status WHERE student_id=? AND institute_id=?", (student_id, institute_id))
+    conn.execute(
+        "UPDATE financial_records SET student='[erased]', student_id=NULL WHERE student_id=? AND institute_id=?",
+        (student_id, institute_id),
+    )
+    conn.execute("DELETE FROM students WHERE id=? AND institute_id=?", (student_id, institute_id))
+    conn.commit()
+    log_audit_event(conn, actor_email, "student_erased", f"Permanently erased student record {student_id}", institute_id)
+
+def delete_institute(conn, institute_id: int, actor_email: str = ""):
+    inst = get_institute(conn, institute_id)
+    if not inst:
+        return
+    log_audit_event(
+        conn, actor_email, "institute_deleted",
+        f"Deleted academy '{inst['name']}' (id {institute_id}) at the owner's request", None,
+    )
+    conn.execute("DELETE FROM password_resets WHERE email IN (SELECT email FROM users WHERE institute_id=?)", (institute_id,))
+    conn.execute("DELETE FROM login_attempts WHERE email IN (SELECT email FROM users WHERE institute_id=?)", (institute_id,))
+    for table in ["attendance", "payment_status", "financial_records", "notices", "classrooms",
+                  "students", "premium_payment_links", "audit_log"]:
+        conn.execute(f"DELETE FROM {table} WHERE institute_id=?", (institute_id,))
+    conn.execute(
+        "DELETE FROM users WHERE institute_id=? AND (is_super_admin IS NULL OR is_super_admin=0)", (institute_id,)
+    )
+    conn.execute("DELETE FROM institutes WHERE id=?", (institute_id,))
+    conn.commit()
+
 conn = get_connection()
 
 # ----------------------------------------------------
@@ -1323,6 +1662,8 @@ for key, default in {
     "institute_plan": "Free",
     "student_limit": FREE_STUDENT_LIMIT,
     "is_super_admin": False,
+    "lang": "en",
+    "legal_view": None,
 }.items():
     if key not in st.session_state:
         st.session_state[key] = default
@@ -1382,13 +1723,362 @@ def esc(value) -> str:
 def whatsapp_fee_link(student: dict, institute_name: str, currency_symbol: str = "₹") -> str:
     import urllib.parse
     name = student.get("name", "your ward")
-    fee = int(student.get("fee", 0) or 0)
+    fee_text = fmt_money(student.get("fee"), currency_symbol)
     grade = student.get("grade", "")
     msg = (
         f"Hello, gentle reminder from *{institute_name}* that the tuition fee of "
-        f"*{currency_symbol}{fee:,}* for *{name}* ({grade}) is currently pending. Please share once paid. Thank you!"
+        f"*{fee_text}* for *{name}* ({grade}) is currently pending. Please share once paid. Thank you!"
     )
     return "https://wa.me/?text=" + urllib.parse.quote(msg)
+# ----------------------------------------------------
+# 5B. TRANSLATIONS (landing, login, navigation, tabs). Add keys/languages freely;
+# anything missing falls back to English. Have native speakers review them.
+# ----------------------------------------------------
+def _b(s: str) -> str:
+    return f'<strong style="color: #ffffff;">{s}</strong>'
+
+LANGUAGES = {"en": "English", "hi": "हिन्दी", "es": "Español", "ar": "العربية"}
+
+TRANSLATIONS = {
+    "en": {
+        "btn_login_register": "🔐 Login / Register",
+        "hero_badge": "COACHING AND TUITION OS",
+        "hero_title": "Students, Attendance and Fees in One Place",
+        "hero_sub": f"Dedicated portals for {_b('Admins')}, {_b('Teachers')}, and {_b('Parents')} — set up in under 60 seconds.",
+        "cta_start": "🚀 Start Free ({n} Students)",
+        "cta_login": "🔑 Existing User Login",
+        "cta_demo": "🎮 Try Live Demo",
+        "sec_features": "✨ Everything Your Academy Needs",
+        "sec_pricing": "💳 Simple, Transparent Pricing",
+        "sec_faq": "❓ Frequently Asked Questions",
+        "tab_login": "🔐 Login", "tab_register": "📝 Registration",
+        "email": "Email", "password": "Password", "login": "Login", "register": "Register",
+        "academy_name": "Academy Name", "create_password": "Create Password",
+        "logout": "🚪 Logout", "go_to_desk": "Go to Desk:",
+        "tab_students": "👥 Student Management", "tab_attendance": "📅 Attendance Desk",
+        "tab_financial": "💰 Financial Desk", "tab_notices": "📢 Notice Board", "tab_settings": "⚙️ Settings",
+        "legal_btn": "📄 Privacy, Terms & Children's Data",
+    },
+    "hi": {
+        "btn_login_register": "🔐 लॉगिन / रजिस्टर",
+        "hero_badge": "कोचिंग और ट्यूशन ओएस",
+        "hero_title": "छात्र, उपस्थिति और फीस — सब एक जगह",
+        "hero_sub": f"{_b('एडमिन')}, {_b('शिक्षकों')} और {_b('अभिभावकों')} के लिए अलग पोर्टल — 60 सेकंड से कम में शुरू करें।",
+        "cta_start": "🚀 मुफ़्त शुरू करें ({n} छात्र)",
+        "cta_login": "🔑 मौजूदा यूज़र लॉगिन",
+        "cta_demo": "🎮 लाइव डेमो आज़माएँ",
+        "sec_features": "✨ आपकी अकादमी को जो कुछ चाहिए",
+        "sec_pricing": "💳 सरल और पारदर्शी मूल्य",
+        "sec_faq": "❓ अक्सर पूछे जाने वाले प्रश्न",
+        "tab_login": "🔐 लॉगिन", "tab_register": "📝 रजिस्ट्रेशन",
+        "email": "ईमेल", "password": "पासवर्ड", "login": "लॉगिन", "register": "रजिस्टर करें",
+        "academy_name": "अकादमी का नाम", "create_password": "पासवर्ड बनाएँ",
+        "logout": "🚪 लॉगआउट", "go_to_desk": "डेस्क चुनें:",
+        "tab_students": "👥 छात्र प्रबंधन", "tab_attendance": "📅 उपस्थिति डेस्क",
+        "tab_financial": "💰 वित्त डेस्क", "tab_notices": "📢 सूचना पट", "tab_settings": "⚙️ सेटिंग्स",
+        "legal_btn": "📄 गोपनीयता, शर्तें और बच्चों का डेटा",
+    },
+    "es": {
+        "btn_login_register": "🔐 Iniciar sesión / Registrarse",
+        "hero_badge": "SISTEMA PARA ACADEMIAS Y CLASES PARTICULARES",
+        "hero_title": "Alumnos, asistencia y pagos en un solo lugar",
+        "hero_sub": f"Portales dedicados para {_b('administradores')}, {_b('profesores')} y {_b('familias')}: listo en menos de 60 segundos.",
+        "cta_start": "🚀 Empieza gratis ({n} alumnos)",
+        "cta_login": "🔑 Acceso de usuarios",
+        "cta_demo": "🎮 Probar demo en vivo",
+        "sec_features": "✨ Todo lo que tu academia necesita",
+        "sec_pricing": "💳 Precios simples y transparentes",
+        "sec_faq": "❓ Preguntas frecuentes",
+        "tab_login": "🔐 Iniciar sesión", "tab_register": "📝 Registro",
+        "email": "Correo electrónico", "password": "Contraseña", "login": "Entrar", "register": "Registrarse",
+        "academy_name": "Nombre de la academia", "create_password": "Crear contraseña",
+        "logout": "🚪 Cerrar sesión", "go_to_desk": "Ir al escritorio:",
+        "tab_students": "👥 Gestión de alumnos", "tab_attendance": "📅 Asistencia",
+        "tab_financial": "💰 Finanzas", "tab_notices": "📢 Avisos", "tab_settings": "⚙️ Ajustes",
+        "legal_btn": "📄 Privacidad, términos y datos de menores",
+    },
+    "ar": {
+        "btn_login_register": "🔐 تسجيل الدخول / إنشاء حساب",
+        "hero_badge": "نظام إدارة الدروس والأكاديميات",
+        "hero_title": "الطلاب والحضور والرسوم في مكان واحد",
+        "hero_sub": f"بوابات مخصصة لـ {_b('المديرين')} و{_b('المعلمين')} و{_b('أولياء الأمور')} — جاهزة في أقل من 60 ثانية.",
+        "cta_start": "🚀 ابدأ مجانًا ({n} طالبًا)",
+        "cta_login": "🔑 دخول المستخدمين",
+        "cta_demo": "🎮 جرّب العرض التجريبي",
+        "sec_features": "✨ كل ما تحتاجه أكاديميتك",
+        "sec_pricing": "💳 أسعار بسيطة وشفافة",
+        "sec_faq": "❓ الأسئلة الشائعة",
+        "tab_login": "🔐 تسجيل الدخول", "tab_register": "📝 إنشاء حساب",
+        "email": "البريد الإلكتروني", "password": "كلمة المرور", "login": "دخول", "register": "تسجيل",
+        "academy_name": "اسم الأكاديمية", "create_password": "إنشاء كلمة مرور",
+        "logout": "🚪 تسجيل الخروج", "go_to_desk": "اذهب إلى:",
+        "tab_students": "👥 إدارة الطلاب", "tab_attendance": "📅 الحضور",
+        "tab_financial": "💰 المالية", "tab_notices": "📢 لوحة الإعلانات", "tab_settings": "⚙️ الإعدادات",
+        "legal_btn": "📄 الخصوصية والشروط وبيانات الأطفال",
+    },
+}
+
+def t(key: str, **kw) -> str:
+    lang = st.session_state.get("lang", "en")
+    text = TRANSLATIONS.get(lang, {}).get(key) or TRANSLATIONS["en"].get(key, key)
+    if kw:
+        try:
+            return text.format(**kw)
+        except (KeyError, IndexError):
+            return text
+    return text
+
+def _on_lang_change(widget_key: str):
+    st.session_state.lang = st.session_state[widget_key]
+
+def render_language_selector(key: str):
+    codes = list(LANGUAGES.keys())
+    current = st.session_state.get("lang", "en")
+    st.selectbox(
+        "🌐 Language", codes, index=codes.index(current) if current in codes else 0,
+        format_func=lambda c: "🌐 " + LANGUAGES[c], key=key,
+        on_change=_on_lang_change, args=(key,), label_visibility="collapsed",
+    )
+
+def render_legal_buttons(prefix: str):
+    if st.button(t("legal_btn"), key=f"{prefix}_legal_btn"):
+        st.session_state.legal_view = True
+        st.rerun()
+
+# ---- Reminder links (WhatsApp is not universal, so email too) ----
+def email_fee_link(student: dict, institute_name: str, currency_symbol: str = "₹") -> str:
+    name = student.get("name", "your ward")
+    body = (
+        f"Hello,\n\nThis is a gentle reminder from {institute_name} that the tuition fee of "
+        f"{fmt_money(student.get('fee'), currency_symbol)} for {name} ({student.get('grade', '')}) "
+        "is currently pending. Please share confirmation once paid.\n\nThank you!"
+    )
+    to = student.get("parent_email") or ""
+    return (
+        f"mailto:{urllib.parse.quote(to)}?subject={urllib.parse.quote('Fee reminder - ' + institute_name)}"
+        f"&body={urllib.parse.quote(body)}"
+    )
+
+def render_reminder_links(unpaid_students: list, institute_name: str, currency_symbol: str):
+    with st.expander("📨 Send reminders per student (WhatsApp / Email)", expanded=False):
+        for s in unpaid_students:
+            wa = whatsapp_fee_link(s, institute_name, currency_symbol)
+            line = f"**{esc(s.get('name'))}** ({esc(s.get('grade'))}) — [WhatsApp]({wa})"
+            if s.get("parent_email"):
+                line += f" · [Email]({email_fee_link(s, institute_name, currency_symbol)})"
+            st.markdown(line)
+
+# ---- Legal pages (TEMPLATES - have a qualified lawyer review before launch) ----
+def show_legal_page():
+    if st.button("← Back", key="legal_back_btn"):
+        st.session_state.legal_view = None
+        st.rerun()
+    contact = SUPPORT_EMAIL or "the support contact shown on our website"
+    tab_p, tab_t, tab_c = st.tabs(["🔒 Privacy Policy", "📜 Terms of Service", "👶 Children's Data"])
+    with tab_p:
+        st.markdown(f"""
+## Privacy Policy
+
+**Who we are.** {COMPANY_NAME} operates this platform. Each academy that registers is the *data controller* for its students' and parents' data; we act as its *processor / service provider* for that data, and as controller for academy owners' account data.
+
+**Data we process.** Account data (email, role, password hash), academy details, student records (name, grade, subject, fee, parent email), attendance, fee status and payment records, notices, audit logs, and login-security data (failed-login counters, optional two-factor secret).
+
+**Why.** To provide the service, keep it secure, bill Premium upgrades, give support, and meet legal duties. Legal bases (GDPR): contract, legitimate interests, legal obligation, and consent where required.
+
+**Who we share with.** Infrastructure and payment providers that help run the service (hosting, database, email, and Razorpay or Stripe for payments — card details never reach our servers). We do **not** sell personal data and do **not** show advertising.
+
+**International transfers.** Data may be processed in other countries where our providers operate, protected by contractual safeguards such as Standard Contractual Clauses.
+
+**Retention.** Data is kept while the academy account is active. Academy owners can export or permanently erase data at any time (Admin → Data & Privacy). Deleted academies are removed from the live database immediately; provider backups expire on their normal cycle. Fee transactions may be kept in anonymised form where accounting law requires.
+
+**Your rights.** Depending on where you live (GDPR / UK GDPR, CCPA/CPRA, India DPDP Act 2023 and similar laws) you may request access, correction, export, deletion, or object to processing, and complain to your data-protection authority. Parents and students should first contact their academy; you can also write to {contact}.
+
+**Security.** TLS in transit, salted PBKDF2 password hashing, per-academy data separation, login lockouts, audit logging, and optional two-factor authentication. No online service is perfectly secure.
+
+**Cookies.** Only essential session cookies are used. No analytics or advertising cookies.
+
+**Changes & contact.** We will post updates on this page. Questions: {contact}.
+""")
+    with tab_t:
+        st.markdown(f"""
+## Terms of Service
+
+1. **The service.** {COMPANY_NAME} provides tools for tuition and coaching academies to manage students, attendance, fees and notices.
+2. **Accounts.** You must give accurate information, keep credentials safe, and are responsible for activity under your academy's accounts, including those you create for teachers and parents.
+3. **Your data.** The academy owns its data. You confirm you have the right (and, for children, the guardians' consent where required) to store it here.
+4. **Plans & payments.** The Free plan has a student limit shown in the app. Premium is a one-time upgrade paid online; prices are shown before you pay. Payments are processed by Razorpay or Stripe. Except where law requires otherwise, payments are non-refundable once the upgrade is activated.
+5. **Acceptable use.** No unlawful, abusive or fraudulent use; no attempts to access other academies' data or disrupt the service.
+6. **Availability.** We work to keep the service available but do not guarantee uninterrupted operation. Keep your own exports as backups.
+7. **Liability.** To the extent permitted by law, the service is provided "as is" and our total liability is limited to the amount you paid us in the previous 12 months.
+8. **Termination.** You may delete your academy at any time. We may suspend accounts that breach these terms.
+9. **Governing law.** [Set your governing law and courts here.]
+10. **Contact.** {contact}.
+""")
+    with tab_c:
+        st.markdown(f"""
+## Children's Data
+
+Student records often concern minors, so we keep this simple and strict:
+
+- **Students never log in.** Only academy staff and parents/guardians have accounts; we do not collect data directly from children.
+- **Academy responsibility.** The academy must obtain any parental or guardian consent required by local law (for example COPPA in the US for under-13s, GDPR Art. 8 age thresholds in the EU/UK, and verifiable parental consent under India's DPDP Act for under-18s).
+- **Minimal data.** We store only what is needed to run a class: name, grade, subject, fee, attendance and a parent contact email.
+- **No profiling or ads.** We do not track children's behaviour, build profiles, or use their data for advertising.
+- **Parents' rights.** Parents can see only their own child's data, can download it from their portal, and can ask the academy (or us at {contact}) to correct or erase it. Academies can permanently erase any student record from Admin → Data & Privacy.
+""")
+
+# ---- Admin security & privacy UI ----
+def render_change_password_form(key_prefix: str):
+    st.subheader("🔑 Change Your Password")
+    with st.form(f"{key_prefix}_form", clear_on_submit=True):
+        cur_pw = st.text_input("Current Password", type="password")
+        new_pw = st.text_input("New Password", type="password")
+        conf_pw = st.text_input("Confirm New Password", type="password")
+        if st.form_submit_button("Update Password", use_container_width=True):
+            my_email = st.session_state.get("user_email", "")
+            row = conn.execute("SELECT password_hash FROM users WHERE email=?", (my_email,)).fetchone()
+            if st.session_state.get("demo_mode") or not row:
+                st.info("Not available in demo mode.")
+            elif not verify_password(cur_pw, row["password_hash"]):
+                st.error("Current password is incorrect.")
+            elif not is_password_strong_enough(new_pw):
+                st.warning(f"New password should be at least {MIN_PASSWORD_LENGTH} characters.")
+            elif new_pw != conf_pw:
+                st.warning("New password and confirmation don't match.")
+            else:
+                update_password(conn, my_email, new_pw)
+                st.success("Password updated. Use it next time you log in.")
+
+def render_staff_password_reset(institute_id: int):
+    st.subheader("🔓 Reset a Teacher / Parent Password")
+    st.caption("For staff or parents who are locked out. Share the new password with them directly.")
+    accounts = [a["email"] for a in list_teacher_accounts(conn, institute_id)] + \
+               [a["email"] for a in list_parent_accounts(conn, institute_id)]
+    if not accounts:
+        st.info("No teacher or parent accounts yet.")
+        return
+    with st.form("admin_reset_staff_pw_form", clear_on_submit=True):
+        target = st.selectbox("Account", accounts)
+        new_pw = st.text_input("New Password", type="password")
+        if st.form_submit_button("Reset Password", use_container_width=True):
+            if not is_password_strong_enough(new_pw):
+                st.warning(f"New password should be at least {MIN_PASSWORD_LENGTH} characters.")
+            else:
+                try:
+                    admin_reset_user_password(conn, institute_id, target, new_pw, st.session_state.get("user_email", ""))
+                    st.success(f"Password reset for {target}.")
+                except ValueError as e:
+                    st.error(str(e))
+
+def render_2fa_settings():
+    st.subheader("🔐 Two-Factor Authentication")
+    if st.session_state.get("demo_mode"):
+        st.info("Not available in demo mode.")
+        return
+    my_email = st.session_state.get("user_email", "")
+    row = conn.execute("SELECT totp_secret FROM users WHERE email=?", (my_email,)).fetchone()
+    if not row:
+        return
+    if row["totp_secret"]:
+        st.success("2FA is ON for your account.")
+        code = st.text_input("Enter a current code to turn 2FA off", key="totp_disable_code", max_chars=6)
+        if st.button("Disable 2FA", key="totp_disable_btn"):
+            if verify_totp(row["totp_secret"], code):
+                conn.execute("UPDATE users SET totp_secret=NULL WHERE email=?", (my_email,))
+                conn.commit()
+                log_audit_event(conn, my_email, "2fa_disabled", "Two-factor turned off", st.session_state.get("institute_id"))
+                st.rerun()
+            else:
+                st.error("Incorrect code.")
+        return
+    st.caption("Adds a one-time code from an authenticator app (Google Authenticator, Authy, 1Password…) at login.")
+    if st.button("Set up 2FA", key="totp_setup_btn"):
+        st.session_state.pending_totp_secret = generate_totp_secret()
+    secret = st.session_state.get("pending_totp_secret")
+    if secret:
+        uri = (f"otpauth://totp/{urllib.parse.quote(COMPANY_NAME)}:{urllib.parse.quote(my_email)}"
+               f"?secret={secret}&issuer={urllib.parse.quote(COMPANY_NAME)}")
+        st.write("Add this key in your authenticator app (time-based, account = your email):")
+        st.code(secret)
+        st.caption("Or paste this setup link into the app:")
+        st.code(uri)
+        code = st.text_input("Enter the 6-digit code to confirm", key="totp_confirm_code", max_chars=6)
+        if st.button("Enable 2FA", key="totp_enable_btn"):
+            if verify_totp(secret, code):
+                conn.execute("UPDATE users SET totp_secret=? WHERE email=?", (secret, my_email))
+                conn.commit()
+                st.session_state.pop("pending_totp_secret", None)
+                log_audit_event(conn, my_email, "2fa_enabled", "Two-factor turned on", st.session_state.get("institute_id"))
+                st.rerun()
+            else:
+                st.error("That code didn't match. Check your phone's clock and try again.")
+
+def render_privacy_tools(institute_id: int, institute_name: str):
+    st.subheader("🔒 Data & Privacy")
+    if st.session_state.get("demo_mode"):
+        st.info("Not available in demo mode.")
+        return
+    actor = st.session_state.get("user_email", "")
+    st.caption("You are the data controller for your students' data. Export or permanently erase it on request (GDPR, UK GDPR, CCPA, India DPDP).")
+
+    if st.button("📦 Prepare full data export (ZIP)", key="prep_export_btn", use_container_width=True):
+        st.session_state.export_zip = export_institute_data(conn, institute_id)
+        log_audit_event(conn, actor, "data_export", "Full academy export", institute_id)
+    if st.session_state.get("export_zip"):
+        st.download_button(
+            "⬇️ Download export", st.session_state.export_zip,
+            file_name="academy_data_export.zip", mime="application/zip", key="download_export_zip",
+        )
+
+    with st.expander("🧹 Permanently erase a student (right to be forgotten)", expanded=False):
+        rows = conn.execute("SELECT id, name FROM students WHERE institute_id=? ORDER BY name", (institute_id,)).fetchall()
+        if rows:
+            labels = [f"{r['name']} ({r['id']})" for r in rows]
+            pick = st.selectbox("Student", labels, key="erase_stu_select")
+            confirm = st.text_input("Type ERASE to confirm", key="erase_stu_confirm")
+            if st.button("Erase permanently", type="primary", key="erase_stu_btn"):
+                if confirm.strip() == "ERASE":
+                    erase_student(conn, institute_id, pick.rsplit("(", 1)[-1].rstrip(")").strip(), actor)
+                    st.success("Student erased.")
+                    st.rerun()
+                else:
+                    st.warning("Type ERASE exactly to confirm.")
+        else:
+            st.write("No student records.")
+
+    with st.expander("⚠️ Delete this entire academy", expanded=False):
+        st.caption("Removes all students, attendance, fees, notices and every teacher/parent account. This cannot be undone — export first.")
+        name_confirm = st.text_input(f"Type the academy name ({institute_name}) to confirm", key="del_inst_name")
+        pw_confirm = st.text_input("Your password", type="password", key="del_inst_pw")
+        if st.button("Delete academy permanently", type="primary", key="del_inst_btn"):
+            row = conn.execute("SELECT password_hash FROM users WHERE email=?", (actor,)).fetchone()
+            if name_confirm.strip() != institute_name:
+                st.warning("Academy name doesn't match.")
+            elif not row or not verify_password(pw_confirm, row["password_hash"]):
+                st.error("Incorrect password.")
+            else:
+                delete_institute(conn, institute_id, actor)
+                st.session_state.clear()
+                st.rerun()
+
+def render_forgot_password_ui():
+    with st.expander("🔑 Forgot password?", expanded=False):
+        if not smtp_configured():
+            st.info(
+                "Ask your academy admin to reset your password"
+                + (f", or email {SUPPORT_EMAIL}" if SUPPORT_EMAIL else "") + "."
+            )
+            return
+        fp_email = st.text_input("Your account email", key="fp_email")
+        if st.button("Send reset code", key="fp_send_btn"):
+            issue_password_reset(conn, fp_email)
+            st.success("If that account exists, a 6-digit code has been emailed (valid 15 minutes).")
+        fp_code = st.text_input("6-digit code", key="fp_code", max_chars=6)
+        fp_new = st.text_input("New password", type="password", key="fp_new")
+        if st.button("Reset password", key="fp_reset_btn"):
+            ok, msg = confirm_password_reset(conn, fp_email, fp_code, fp_new)
+            (st.success if ok else st.error)(msg)
+
 # 6. MASTER HIGH-CONTRAST CSS STYLING
 # ----------------------------------------------------
 st.markdown(f"""
@@ -1844,6 +2534,14 @@ st.markdown(f"""
     }}
 </style>
 """, unsafe_allow_html=True)
+if st.session_state.get("lang") == "ar":
+    st.markdown(
+        """<style>
+        [data-testid="stAppViewContainer"], section[data-testid="stSidebar"] { direction: rtl; text-align: right; }
+        [data-testid="stDataFrame"], [data-testid="stCodeBlock"] { direction: ltr; }
+        </style>""",
+        unsafe_allow_html=True,
+    )
 # ----------------------------------------------------
 # 7. SHARED HELPERS
 # ----------------------------------------------------
@@ -1938,7 +2636,7 @@ def render_admin_quick_nav(current: str):
 
 def logout_button(key: str):
     st.write("---")
-    if st.button("🚪 Log Out", use_container_width=True, key=key):
+    if st.button(t("logout"), use_container_width=True, key=key):
         st.toast("Logging out…", icon="👋")
         st.session_state.clear()
         st.rerun()
@@ -1961,11 +2659,13 @@ def render_premium_upgrade_widget(institute_id: int, institute_name: str, admin_
     plan = st.session_state.get("institute_plan", "Free")
     if plan == "Premium":
         return
-    if not razorpay_configured():
-        st.warning("Razorpay keys missing in Streamlit Secrets (RAZORPAY_KEY_ID / RAZORPAY_KEY_SECRET).")
+    offer = premium_offer(conn, institute_id)
+    if not offer:
         return
+    provider, offer_cur, offer_amount = offer
+    offer_text = fmt_money(offer_amount, CURRENCY_SYMBOLS.get(offer_cur, offer_cur + " "))
 
-    st.markdown(f"#### 💳 Upgrade to Premium — pay online (₹{PREMIUM_UPGRADE_AMOUNT_INR})")
+    st.markdown(f"#### 💳 Upgrade to Premium — pay online ({offer_text})")
     st.caption("Unlocks unlimited students immediately once your payment clears.")
 
     pending = conn.execute(
@@ -1996,8 +2696,8 @@ def render_premium_upgrade_widget(institute_id: int, institute_name: str, admin_
         with col2:
             if st.button("✅ I've Paid — Check Status", use_container_width=True, key="check_premium_link"):
                 try:
-                    st.toast("Checking with Razorpay…", icon="⏳")
-                    with st.spinner("Checking with Razorpay…"):
+                    st.toast("Checking payment status…", icon="⏳")
+                    with st.spinner("Checking payment status…"):
                         status = refresh_premium_payment_link_status(conn, institute_id, pending["link_id"], admin_email)
                     if status == "paid":
                         st.success("Payment confirmed! You're now on Premium.")
@@ -2008,11 +2708,13 @@ def render_premium_upgrade_widget(institute_id: int, institute_name: str, admin_
                     st.error(str(e))
 
     if pending:
-        st.markdown(f"[👉 Click here to pay ₹{pending['amount']}]({pending['short_url']})")
-        if pending["amount"] != PREMIUM_UPGRADE_AMOUNT_INR:
+        p_cur = pending["currency"] or "INR"
+        p_text = fmt_money(pending["amount"], CURRENCY_SYMBOLS.get(p_cur, p_cur + " "))
+        st.markdown(f"[👉 Click here to pay {p_text}]({pending['short_url']})")
+        if p_cur != offer_cur or float(pending["amount"] or 0) != float(offer_amount):
             st.caption(
-                f"⚠️ This link was created at the old price (₹{pending['amount']}). "
-                f"The current price is ₹{PREMIUM_UPGRADE_AMOUNT_INR} — click '🔄 Get New Payment Link' above for a link at the new price."
+                f"⚠️ This link was created at an older price ({p_text}). "
+                f"The current price is {offer_text} — click '🔄 Get New Payment Link' above for a link at the new price."
             )
 
     st.write("---")
@@ -2089,11 +2791,20 @@ def show_landing_page():
         </div>
         """, unsafe_allow_html=True)
     with nav_col2:
-        if st.button("🔐 Login / Register", use_container_width=True, key="hero_top_login"):
+        if st.button(t("btn_login_register"), use_container_width=True, key="hero_top_login"):
             st.session_state.show_auth_portal = True
             st.rerun()
 
     st.write("")
+
+    _sp, _sel_lang, _sel_cur = st.columns([3, 2, 2])
+    with _sel_lang:
+        render_language_selector("landing_lang")
+    with _sel_cur:
+        _price_labels = [lbl for lbl, (code, _s) in CURRENCY_OPTIONS.items() if code in PREMIUM_PRICES]
+        _pick = st.selectbox("Prices in", _price_labels, key="landing_currency_label", label_visibility="collapsed")
+    landing_code, landing_sym = CURRENCY_OPTIONS[_pick]
+    landing_price = PREMIUM_PRICES.get(landing_code, PREMIUM_PRICES["USD"])
 
     # Hero Banner (Responsive for Mobile & Desktop)
     st.markdown(f"""
@@ -2106,17 +2817,17 @@ def show_landing_page():
                 margin: 8px 0 12px 0;
                 box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);">
         <span style="display: inline-block; background: rgba(229, 9, 20, 0.16); color: #f87171; border: 1px solid rgba(229, 9, 20, 0.35); padding: 4px 12px; border-radius: 20px; font-size: clamp(10px, 2.5vw, 11.5px); font-weight: 700; letter-spacing: 0.05em;">
-            COACHING &amp; TUITION OS
+            {t('hero_badge')}
         </span>
         <h1 style="font-size: clamp(22px, 5vw, 34px); margin: 14px auto 10px auto; max-width: 680px; color: #ffffff; line-height: 1.22; font-weight: 800; letter-spacing: -0.01em;">
-            Students, Attendance &amp; Fees in One Place
+            {t('hero_title')}
         </h1>
         <p style="color: #d4d4d8; font-size: clamp(13.5px, 3.5vw, 15.5px); max-width: 600px; margin: 0 auto 20px auto; line-height: 1.55;">
-            Dedicated portals for <strong style="color: #ffffff;">Admins</strong>, <strong style="color: #ffffff;">Teachers</strong>, and <strong style="color: #ffffff;">Parents</strong>—set up in under 60 seconds.
+            {t('hero_sub')}
         </p>
         <div style="display: flex; justify-content: space-around; align-items: center; gap: 12px; padding-top: 14px; border-top: 1px solid rgba(255, 255, 255, 0.08); max-width: 560px; margin: 0 auto;">
             <div style="min-width: 0;">
-                <div style="font-size: clamp(14px, 3.8vw, 18px); font-weight: 800; color: #ffffff; white-space: nowrap;">₹0 Free</div>
+                <div style="font-size: clamp(14px, 3.8vw, 18px); font-weight: 800; color: #ffffff; white-space: nowrap;">{landing_sym}0 Free</div>
                 <div style="font-size: clamp(10.5px, 2.7vw, 12px); color: #a1a1aa;">Up to {FREE_STUDENT_LIMIT} Students</div>
             </div>
             <div style="min-width: 0;">
@@ -2134,15 +2845,15 @@ def show_landing_page():
     with cta2:
         b1, b2, b3 = st.columns(3)
         with b1:
-            if st.button(f"🚀 Start Free ({FREE_STUDENT_LIMIT} Students)", type="primary", use_container_width=True, key="hero_cta_signup"):
+            if st.button(t("cta_start", n=FREE_STUDENT_LIMIT), type="primary", use_container_width=True, key="hero_cta_signup"):
                 st.session_state.show_auth_portal = True
                 st.rerun()
         with b2:
-            if st.button("🔑 Existing User Login", use_container_width=True, key="hero_cta_login"):
+            if st.button(t("cta_login"), use_container_width=True, key="hero_cta_login"):
                 st.session_state.show_auth_portal = True
                 st.rerun()
         with b3:
-            if st.button("🎮 Try Live Demo", use_container_width=True, key="hero_cta_demo"):
+            if st.button(t("cta_demo"), use_container_width=True, key="hero_cta_demo"):
                 conn = get_connection()
                 demo_inst_id = seed_demo_institute(conn)
                 st.session_state.demo_mode = True
@@ -2158,7 +2869,7 @@ def show_landing_page():
     st.write("---")
 
     # Three Role Pillars
-    st.subheader("✨ Everything Your Academy Needs")
+    st.subheader(t("sec_features"))
     f1, f2, f3 = st.columns(3)
     with f1:
         st.markdown("""
@@ -2191,13 +2902,13 @@ def show_landing_page():
     st.write("---")
 
     # Simple Pricing
-    st.subheader("💳 Simple, Transparent Pricing")
+    st.subheader(t("sec_pricing"))
     p1, p2 = st.columns(2)
     with p1:
         st.markdown(f"""
         <div class="glass-card">
             <h3 style="margin-top: 0; color: #ffffff;">Free Starter</h3>
-            <p style="font-size: 24px; font-weight: 800; color: #38bdf8; margin: 6px 0;">₹0 <span style="font-size: 13px; color: #94a3b8;">/ forever</span></p>
+            <p style="font-size: 24px; font-weight: 800; color: #38bdf8; margin: 6px 0;">{landing_sym}0 <span style="font-size: 13px; color: #94a3b8;">/ forever</span></p>
             <ul style="color: #cbd5e1; font-size: 13px; line-height: 1.8; padding-left: 18px;">
                 <li>Up to <strong>{FREE_STUDENT_LIMIT} students</strong></li>
                 <li>Unlimited batches, attendance & fee tracking</li>
@@ -2210,7 +2921,7 @@ def show_landing_page():
         st.markdown(f"""
         <div class="glass-card" style="border-color: #4ade80;">
             <h3 style="margin-top: 0; color: #4ade80;">Premium Academy</h3>
-            <p style="font-size: 24px; font-weight: 800; color: #4ade80; margin: 6px 0;">₹{PREMIUM_UPGRADE_AMOUNT_INR} <span style="font-size: 13px; color: #94a3b8;">/ upgrade</span></p>
+            <p style="font-size: 24px; font-weight: 800; color: #4ade80; margin: 6px 0;">{fmt_money(landing_price, landing_sym)} <span style="font-size: 13px; color: #94a3b8;">/ upgrade</span></p>
             <ul style="color: #cbd5e1; font-size: 13px; line-height: 1.8; padding-left: 18px;">
                 <li><strong>Unlimited students</strong> across all batches</li>
                 <li>Everything in Free Starter</li>
@@ -2222,7 +2933,7 @@ def show_landing_page():
         st.write("---")
 
     # Frequently Asked Questions
-    st.subheader("❓ Frequently Asked Questions")
+    st.subheader(t("sec_faq"))
     with st.expander("Can I really start for free with no upfront payment?"):
         st.write(
             f"Yes. The Free Starter tier supports up to {FREE_STUDENT_LIMIT} students so you can "
@@ -2241,10 +2952,12 @@ def show_landing_page():
     with st.expander("How do I upgrade from Free to Premium?"):
         st.write(
             f"Once you reach the {FREE_STUDENT_LIMIT}-student cap—or whenever you're ready for unlimited "
-            f"students—you can upgrade directly from your academy dashboard (₹{PREMIUM_UPGRADE_AMOUNT_INR})."
+            f"students—you can upgrade directly from your academy dashboard ({fmt_money(landing_price, landing_sym)})."
         )
 
     st.write("---")
+
+    render_legal_buttons("landing")
 
     # Footer
     st.markdown("""
@@ -2268,15 +2981,18 @@ def show_login():
     </div>
     """, unsafe_allow_html=True)
 
-    tab_login, tab_signup = st.tabs(["🔐 Login", "📝 Registration"])
+    render_language_selector("login_lang")
+    render_legal_buttons("login")
+    tab_login, tab_signup = st.tabs([t("tab_login"), t("tab_register")])
 
     with tab_login:
         st.caption("Teachers & Parents: use the email and password given to you by your academy admin.")
 
         with st.form("login_form"):
-            email_input = st.text_input("Email", placeholder="name@academy.com")
-            password_input = st.text_input("Password", type="password", placeholder="••••••••")
-            submit_btn = st.form_submit_button("Login", use_container_width=True)
+            email_input = st.text_input(t("email"), placeholder="name@academy.com")
+            password_input = st.text_input(t("password"), type="password", placeholder="••••••••")
+            totp_input = st.text_input("Two-factor code", max_chars=6, key="login_totp", help="Only needed if you turned on 2FA.")
+            submit_btn = st.form_submit_button(t("login"), use_container_width=True)
 
             if submit_btn:
                 clean_email = email_input.strip().lower()
@@ -2288,8 +3004,12 @@ def show_login():
                     st.toast("Checking credentials…", icon="⏳")
                     with st.spinner("Checking credentials…"):
                         result = authenticate(conn, clean_email, password_input)
-                    if result:
+                    if result and result.get("totp_secret") and not verify_totp(result["totp_secret"], totp_input):
+                        record_failed_login(conn, clean_email)
+                        st.error("Two-factor code missing or incorrect.")
+                    elif result:
                         clear_failed_login(conn, clean_email)
+                        st.session_state.demo_mode = False
                         st.session_state.logged_in = True
                         st.session_state.logged_in_role = result["role"]
                         st.session_state.user_email = clean_email
@@ -2309,6 +3029,8 @@ def show_login():
                         record_failed_login(conn, clean_email)
                         st.error("Invalid email or password. Teachers & Parents: please check with your academy admin.")
 
+        render_forgot_password_ui()
+
     with tab_signup:
         st.caption(
             "For academy owners: register your tuition center and become its Admin. "
@@ -2321,9 +3043,15 @@ def show_login():
             st.session_state.signup_captcha_b = secrets.randbelow(9) + 1
 
         with st.form("signup_form", clear_on_submit=True):
-            s_institute = st.text_input("Academy Name", placeholder="e.g., Bright Minds Tuition")
+            s_institute = st.text_input(t("academy_name"), placeholder="e.g., Bright Minds Tuition")
             s_email = st.text_input("Your Email (this will be your Admin login)", placeholder="owner@myacademy.com")
-            s_pass = st.text_input("Create Password", type="password", help=f"At least {MIN_PASSWORD_LENGTH} characters.")
+            s_pass = st.text_input(t("create_password"), type="password", help=f"At least {MIN_PASSWORD_LENGTH} characters.")
+            s_currency_label = st.selectbox("Currency", list(CURRENCY_OPTIONS.keys()), key="signup_currency")
+            s_timezone = st.selectbox("Timezone", TIMEZONE_OPTIONS, key="signup_timezone")
+            s_consent = st.checkbox(
+                "I agree to the Terms of Service and Privacy Policy, and confirm I am authorised to store my students' and parents' details (including children's data, with guardian consent where required).",
+                key="signup_consent",
+            )
             s_honeypot = st.text_input(
                 "Leave this field empty",
                 key="signup_honeypot",
@@ -2334,7 +3062,7 @@ def show_login():
                 step=1, value=0, key="signup_captcha_answer"
             )
 
-            if st.form_submit_button("Register", use_container_width=True):
+            if st.form_submit_button(t("register"), use_container_width=True):
                 clean_s_email = s_email.strip().lower()
                 correct_answer = st.session_state.signup_captcha_a + st.session_state.signup_captcha_b
 
@@ -2344,6 +3072,8 @@ def show_login():
                     st.warning("That answer isn't quite right — please try the math check again.")
                     st.session_state.signup_captcha_a = secrets.randbelow(9) + 1
                     st.session_state.signup_captcha_b = secrets.randbelow(9) + 1
+                elif not s_consent:
+                    st.warning("Please accept the Terms and Privacy Policy to register (links are on the page above).")
                 elif s_institute.strip() and clean_s_email and s_pass.strip():
                     if not is_valid_email(clean_s_email):
                         st.warning("Please enter a valid email address.")
@@ -2357,7 +3087,12 @@ def show_login():
                             try:
                                 st.toast("Registering your academy…", icon="⏳")
                                 with st.spinner("Registering your academy…"):
-                                    create_institute_and_admin(conn, s_institute.strip(), clean_s_email, s_pass)
+                                    create_institute_and_admin(
+                                        conn, s_institute.strip(), clean_s_email, s_pass,
+                                        currency_code=CURRENCY_OPTIONS[s_currency_label][0],
+                                        currency_symbol=CURRENCY_OPTIONS[s_currency_label][1],
+                                        timezone=s_timezone, consent=True,
+                                    )
                                     record_signup_attempt(conn)
                                 st.success(
                                     f"Registration successful! '{s_institute.strip()}' is live on the Free plan "
@@ -2393,7 +3128,7 @@ def show_teacher_dashboard():
             with r_col3:
                 r_batch = st.text_input("Batch / Section", placeholder="e.g., Batch A, Room 102, Weekend")
             with r_col4:
-                r_fee = st.number_input(f"Standard Monthly Fee ({locale['currency_symbol']})", min_value=0, value=2500, step=100)
+                r_fee = st.number_input(f"Standard Monthly Fee ({locale['currency_symbol']})", min_value=0.0, value=2500.0, step=1.0, format="%g")
 
             if st.form_submit_button("Save Classroom", use_container_width=True):
                 if r_title.strip() and r_subj.strip():
@@ -2428,15 +3163,15 @@ def show_teacher_dashboard():
         </div>
         """, unsafe_allow_html=True)
     tab_students, tab_attendance, tab_financial, tab_notices, tab_settings = st.tabs([
-        "👥 Student Management",
-        "📅 Attendance Desk",
-        "💰 Financial Desk",
-        "📢 Notice Board",
-        "⚙️ Settings",
+        t("tab_students"),
+        t("tab_attendance"),
+        t("tab_financial"),
+        t("tab_notices"),
+        t("tab_settings"),
     ])
 
     all_students = list_students(conn, institute_id)
-    st.caption(f"Currency: **{locale['currency_code']} ({locale['currency_symbol']})** · Group Label: **{locale['group_label']}**")
+    st.caption(f"Currency: **{locale['currency_code']} ({locale['currency_symbol']})** · Group Label: **{locale['group_label']}** · Timezone: **{locale['timezone']}**")
     
     with tab_students:
         st.subheader("Academy Student Roster")
@@ -2465,11 +3200,11 @@ def show_teacher_dashboard():
 
                 default_grade = active_room["title"] if active_room else ""
                 default_subject = active_room["subject"] if active_room else ""
-                default_fee = int(active_room["fee"]) if active_room else 2500
+                default_fee = float(active_room["fee"] or 0) if active_room else 2500.0
 
                 stu_grade = st.text_input("Grade / Batch / Room", value=default_grade, placeholder="e.g., Class 11 Physics")
                 stu_subject = st.text_input("Assigned Subject", value=default_subject, placeholder="e.g., Physics")
-                stu_fee = st.number_input(f"Monthly Fee Amount ({locale['currency_symbol']})", min_value=0, value=default_fee, step=100)
+                stu_fee = st.number_input(f"Monthly Fee Amount ({locale['currency_symbol']})", min_value=0.0, value=default_fee, step=1.0, format="%g")
                 stu_parent_email = st.text_input(
                     "Parent Email (optional)",
                     placeholder="parent@example.com",
@@ -2524,10 +3259,9 @@ def show_teacher_dashboard():
         with st.expander("🗑️ Delete Student from Roster", expanded=False):
             if all_students:
                 student_options = [f"{s['name']} ({s['id']})" for s in all_students]
-                del_map = {f"{s['name']} ({s['id']})": s["id"] for s in all_students}
-                del_choice = st.selectbox("Select Student to Remove", list(del_map.keys()), key="del_stu_select")
+                del_choice = st.selectbox("Select Student to Remove", student_options, key="del_stu_select")
                 if st.button("Confirm Delete", type="primary", use_container_width=True, key="teacher_del_stu_btn"):
-                    chosen_id = del_map[del_choice]
+                    chosen_id = del_choice.split("(")[-1].replace(")", "").strip()
                     st.toast("Removing student…", icon="⏳")
                     with st.spinner("Removing student…"):
                         delete_student(conn, institute_id, chosen_id, actor_email=st.session_state.get("user_email", ""))
@@ -2540,8 +3274,8 @@ def show_teacher_dashboard():
         st.subheader("Daily Attendance Register")
         selected_date = st.date_input(
             "Attendance Date",
-            value=datetime.date.today(),
-            max_value=datetime.date.today(),
+            value=institute_today(locale["timezone"]),
+            max_value=institute_today(locale["timezone"]),
             key="att_desk_date_picker",
             help="Pick a past date to correct or fill in attendance you missed logging that day."
             )
@@ -2627,9 +3361,9 @@ def show_teacher_dashboard():
 
             col_rev1, col_rev2 = st.columns(2)
             with col_rev1:
-                st.metric("Total Collected", f"{locale['currency_symbol']}{total_collected:,}")
+                st.metric("Total Collected", fmt_money(total_collected, locale['currency_symbol']))
             with col_rev2:
-                st.metric("Pending / Due", f"{locale['currency_symbol']}{total_due:,}")
+                st.metric("Pending / Due", fmt_money(total_due, locale['currency_symbol']))
 
             st.write("---")
             st.markdown("### Update Student Payment Status")
@@ -2645,7 +3379,7 @@ def show_teacher_dashboard():
                         badge = "🟢 Paid" if current_val == "Paid" else "🔴 Unpaid"
                         st.markdown(
                             f"**{esc(student['name'])}** ({esc(student['grade'])})<br>"
-                            f"<span style='color:#94a3b8;'>Fee: {locale['currency_symbol']}{(student.get('fee') or 0):,} • Status: {badge}</span>",
+                            f"<span style='color:#94a3b8;'>Fee: {fmt_money(student.get('fee'), locale['currency_symbol'])} • Status: {badge}</span>",
                             unsafe_allow_html=True
                         )
                     with f_col2:
@@ -2681,11 +3415,12 @@ def show_teacher_dashboard():
                         <div style="background-color: rgba(239, 68, 68, 0.15); border: 1px solid #ef4444; border-radius: 10px; padding: 12px 16px;">
                             <strong style="color: #ef4444; font-size: 15px;">⚠️ Pending Fee Reminders:</strong>
                             <p style="color: #fecaca; font-size: 13px; margin: 4px 0 0 0;">
-                                {len(unpaid_students)} student(s) have unpaid balances totaling <strong>{esc(locale['currency_symbol'])}{total_due:,}</strong>.
+                                {len(unpaid_students)} student(s) have unpaid balances totaling <strong>{esc(fmt_money(total_due, locale['currency_symbol']))}</strong>.
                             </p>
                             <a href="{esc(sample_wa_url)}" target="_blank" style="display:inline-block; margin-top:8px; color:#4ade80; font-weight:700; text-decoration:none;">📲 Open WhatsApp Fee Reminder Template →</a>
                         </div>
                         """, unsafe_allow_html=True)
+                        render_reminder_links(unpaid_students, st.session_state.get("institute_name") or "MathScience Academy", locale["currency_symbol"])
             else:
                 st.success("🎉 All students have paid their dues for this cycle!")
         else:
@@ -2722,7 +3457,7 @@ def show_teacher_dashboard():
                         target = None if n_target_grade == "All Classes" else n_target_grade
                         st.toast("Publishing notice…", icon="⏳")
                         with st.spinner("Publishing notice…"):
-                            add_notice(conn, institute_id, n_title.strip(), n_body.strip(), n_priority, datetime.date.today().strftime("%d %b %Y"), target)
+                            add_notice(conn, institute_id, n_title.strip(), n_body.strip(), n_priority, institute_today(locale["timezone"]).strftime("%d %b %Y"), target)
                         st.success("Notice published successfully!")
                         st.rerun()
                     else:
@@ -2776,27 +3511,28 @@ def show_teacher_dashboard():
             key=f"teacher_group_select_{institute_id}",
         )
 
-        is_admin = (
-            st.session_state.get("logged_in_role") == "Admin"
-            and not st.session_state.get("is_super_admin")
+        tz_options = TIMEZONE_OPTIONS if locale.get("timezone") in TIMEZONE_OPTIONS else [locale.get("timezone", "UTC")] + TIMEZONE_OPTIONS
+        selected_tz = st.selectbox(
+            "Timezone (used for attendance dates and receipts)",
+            options=tz_options,
+            index=tz_options.index(locale.get("timezone", "UTC")),
+            key=f"teacher_tz_select_{institute_id}",
         )
-        if is_admin:
-            if st.button("Save Locale Settings", use_container_width=True, key=f"save_locale_{institute_id}"):
-                new_code, new_symbol = CURRENCY_OPTIONS[selected_curr_label]
-                conn.execute(
-                    """
-                    UPDATE institutes
-                    SET currency_code = ?, currency_symbol = ?, group_label = ?
-                    WHERE id = ?
-                    """,
-                    (new_code, new_symbol, selected_group_label, institute_id),
-                )
-                if hasattr(conn, "commit"):
-                    conn.commit()
-                st.success("Locale settings updated!")
-                st.rerun()
-        else:
-            st.info("Only the Academy Admin can change currency and group label settings.")
+
+        if st.button("Save Locale Settings", use_container_width=True, key=f"save_locale_{institute_id}"):
+            new_code, new_symbol = CURRENCY_OPTIONS[selected_curr_label]
+            conn.execute(
+                """
+                UPDATE institutes
+                SET currency_code = ?, currency_symbol = ?, group_label = ?, timezone = ?
+                WHERE id = ?
+                """,
+                (new_code, new_symbol, selected_group_label, selected_tz, institute_id),
+            )
+            if hasattr(conn, "commit"):
+                conn.commit()
+            st.success("Locale settings updated!")
+            st.rerun()    
     st.divider()
     render_mathscience_resources(limit=5)
     if st.session_state.get("logged_in_role") == "Teacher":
@@ -2833,7 +3569,7 @@ def render_child_card(child: dict, institute_id: int):
             <span style="color: #94a3b8; font-size: 13px;">({present_days}/{total_days} sessions attended)</span>
         </p>
         <p style="color: #cbd5e1; margin: 10px 0; font-size: 15px;">
-            Monthly Tuition Fee: <strong style="color: #ffffff;">{esc(currency_symbol)}{int(child.get('fee') or 0):,}</strong>
+            Monthly Tuition Fee: <strong style="color: #ffffff;">{esc(fmt_money(child.get('fee'), currency_symbol))}</strong>
         </p>
         <p style="color: #cbd5e1; margin: 10px 0; font-size: 15px;">
             Fee Status: <strong style="color: {status_badge_color};">{fee_status}</strong>
@@ -2852,6 +3588,9 @@ def render_child_card(child: dict, institute_id: int):
                 )
             else:
                 st.info("No attendance sessions logged yet for this student.")
+            if history_rows:
+                st.download_button("⬇️ Download (CSV)", rows_to_csv_bytes([{"Date": d, "Status": s} for d, s in history_rows]),
+                                   file_name=f"attendance_{child_id}.csv", mime="text/csv", key=f"dl_att_{child_id}")
 
     with detail_col2:
         with st.expander(f"💳 Payment History — {child_name}", expanded=False):
@@ -2860,6 +3599,9 @@ def render_child_card(child: dict, institute_id: int):
                 st.dataframe(tx_list, use_container_width=True, hide_index=True)
             else:
                 st.info("No recorded transactions yet for this student.")
+            if tx_list:
+                st.download_button("⬇️ Download (CSV)", rows_to_csv_bytes(tx_list),
+                                   file_name=f"payments_{child_id}.csv", mime="text/csv", key=f"dl_pay_{child_id}")
 
     with st.expander(f"📢 Notices for {child.get('grade', 'this class')}", expanded=False):
         notices = list_notices(conn, institute_id, grade=child.get("grade"))
@@ -2964,9 +3706,9 @@ def show_admin_dashboard():
     with m_col1:
         st.metric("Enrolled Students", enrolled_count)
     with m_col2:
-        st.metric("Expected Revenue", f"{cur_sym}{total_rev:,}")
+        st.metric("Expected Revenue", fmt_money(total_rev, cur_sym))
     with m_col3:
-        st.metric("Collected So Far", f"{cur_sym}{total_collected:,}")
+        st.metric("Collected So Far", fmt_money(total_collected, cur_sym))
 
     st.write("---")
     st.subheader("🧑‍🎓 Manage Students")
@@ -2994,7 +3736,7 @@ def show_admin_dashboard():
             a_name = st.text_input("Full Name", placeholder="e.g., Aarav Sharma")
             a_grade = st.text_input("Grade / Batch / Room", placeholder="e.g., Class 11 Physics")
             a_subject = st.text_input("Assigned Subject", placeholder="e.g., Physics")
-            a_fee = st.number_input(f"Monthly Fee Amount ({cur_sym})", min_value=0, value=2500, step=100)
+            a_fee = st.number_input(f"Monthly Fee Amount ({cur_sym})", min_value=0.0, value=2500.0, step=1.0, format="%g")
             a_parent_email = st.text_input(
                 "Parent Email (optional)",
                 placeholder="parent@example.com",
@@ -3035,7 +3777,7 @@ def show_admin_dashboard():
                 e_name = st.text_input("Full Name", value=editing["name"])
                 e_grade = st.text_input("Grade / Batch / Room", value=editing.get("grade", ""))
                 e_subject = st.text_input("Assigned Subject", value=editing.get("subject", ""))
-                e_fee = st.number_input(f"Monthly Fee Amount ({cur_sym})", min_value=0, value=int(editing.get("fee", 0)), step=100)
+                e_fee = st.number_input(f"Monthly Fee Amount ({cur_sym})", min_value=0.0, value=float(editing.get("fee") or 0), step=1.0, format="%g")
                 e_parent_email = st.text_input(
                     "Parent Email (leave blank to unlink)",
                     value=editing.get("parent_email") or ""
@@ -3052,10 +3794,10 @@ def show_admin_dashboard():
 
     with st.expander("🗑️ Delete Student", expanded=False):
         if all_students:
-            del_map = {f"{s['name']} ({s['id']})": s["id"] for s in all_students}
-            del_choice = st.selectbox("Select Student to Remove", list(del_map.keys()), key="admin_del_stu_select")
+            del_options = [f"{s['name']} ({s['id']})" for s in all_students]
+            del_choice = st.selectbox("Select Student to Remove", del_options, key="admin_del_stu_select")
             if st.button("Confirm Delete", type="primary", use_container_width=True, key="admin_del_stu_btn"):
-                chosen_id = del_map[del_choice]
+                chosen_id = del_choice.split("(")[-1].replace(")", "").strip()
                 st.toast("Removing student…", icon="⏳")
                 with st.spinner("Removing student…"):
                     delete_student(conn, institute_id, chosen_id, actor_email=st.session_state.get("user_email", ""))
@@ -3097,12 +3839,6 @@ def show_admin_dashboard():
                     elif not is_password_strong_enough(p_pass):
                         st.warning(f"Password should be at least {MIN_PASSWORD_LENGTH} characters.")
                     else:
-                        existing_user = conn.execute(
-                        "SELECT 1 FROM users WHERE email=? LIMIT 1", (clean_email,)
-                    ).fetchone()
-                    if existing_user:
-                        st.error("An account with that email already exists.")
-                    else:
                         try:
                             st.toast("Creating parent account…", icon="⏳")
                             with st.spinner("Creating parent account…"):
@@ -3113,10 +3849,8 @@ def show_admin_dashboard():
                                         update_student_parent_email(conn, institute_id, match["id"], clean_email)
                             st.success(f"Parent account created for {clean_email}. Give them this email + the password you set, and tell them to use the 'Login' tab.")
                             st.rerun()
-                        except sqlite3.IntegrityError:
+                        except Exception:
                             st.error("An account with that email already exists.")
-                        except Exception as exc:
-                            st.error(f"Could not create account due to a database error: {exc}")
                 else:
                     st.warning("Email and password are required.")
 
@@ -3153,22 +3887,14 @@ def show_admin_dashboard():
                     elif not is_password_strong_enough(t_pass):
                         st.warning(f"Password should be at least {MIN_PASSWORD_LENGTH} characters.")
                     else:
-                        existing_user = conn.execute(
-                        "SELECT 1 FROM users WHERE email=? LIMIT 1", (clean_t_email,)
-                    ).fetchone()
-                    if existing_user:
-                        st.error("An account with that email already exists.")
-                    else:
                         try:
                             st.toast("Creating teacher account…", icon="⏳")
                             with st.spinner("Creating teacher account…"):
                                 create_teacher_account(conn, institute_id, clean_t_email, t_pass)
                             st.success(f"Teacher account created for {clean_t_email}. Give them this email + the password you set, and tell them to use the 'Login' tab.")
                             st.rerun()
-                        except sqlite3.IntegrityError:
+                        except Exception:
                             st.error("An account with that email already exists.")
-                        except Exception as exc:
-                            st.error(f"Could not create account due to a database error: {exc}")
                 else:
                     st.warning("Email and password are required.")
 
@@ -3186,6 +3912,15 @@ def show_admin_dashboard():
                     st.rerun()
     else:
         st.info("No teacher accounts yet — create one above.")
+
+    st.write("---")
+    render_staff_password_reset(institute_id)
+    st.write("---")
+    render_change_password_form("admin_change_pw")
+    st.write("---")
+    render_2fa_settings()
+    st.write("---")
+    render_privacy_tools(institute_id, institute_name)
 
     logout_button("admin_logout_btn")
 
@@ -3282,12 +4017,9 @@ def show_super_admin_dashboard():
 
         if st.form_submit_button("Update Password", use_container_width=True):
             my_email = st.session_state.get("user_email", "")
-            row = conn.execute(
+            if not verify_password(current_pw, conn.execute(
                 "SELECT password_hash FROM users WHERE email=?", (my_email,)
-            ).fetchone()
-            if not row:
-                st.error("Account not found.")
-            elif not verify_password(current_pw, row["password_hash"]):
+            ).fetchone()["password_hash"]):
                 st.error("Current password is incorrect.")
             elif not is_password_strong_enough(new_pw):
                 st.warning(f"New password should be at least {MIN_PASSWORD_LENGTH} characters.")
@@ -3311,12 +4043,17 @@ def show_super_admin_dashboard():
     else:
         st.info("No audit events recorded yet.")
 
+    st.write("---")
+    render_2fa_settings()
+
     logout_button("superadmin_logout_btn")
 
 # ----------------------------------------------------
 # 13. CORE APP ROUTER & SIDEBAR CONTROLLER
 # ----------------------------------------------------
-if not st.session_state.get("logged_in", False):
+if st.session_state.get("legal_view"):
+    show_legal_page()
+elif not st.session_state.get("logged_in", False):
     if st.session_state.get("show_auth_portal", False):
         if st.button("← Back to Home", key="back_to_landing_btn"):
             st.session_state.show_auth_portal = False
@@ -3358,14 +4095,18 @@ else:
                 st.session_state.active_view = st.session_state.admin_sidebar_nav
 
             st.selectbox(
-                "Go to Desk:",
+                t("go_to_desk"),
                 pages,
                 index=current_idx,
                 key="admin_sidebar_nav",
                 on_change=sync_sidebar_desk
             )
 
-        if st.button("🚪 Logout", key="sidebar_logout_btn", use_container_width=True):
+        render_language_selector("sidebar_lang")
+        if st.button(t("legal_btn"), key="sidebar_legal_btn", use_container_width=True):
+            st.session_state.legal_view = True
+            st.rerun()
+        if st.button(t("logout"), key="sidebar_logout_btn", use_container_width=True):
             st.toast("Logging out…", icon="👋")
             st.session_state.clear()
             st.rerun()
